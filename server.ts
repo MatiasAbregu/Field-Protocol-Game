@@ -656,10 +656,16 @@ async function startServer() {
     }
   });
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = process.env.FP_DIST_DIR
+      ? path.resolve(process.env.FP_DIST_DIR)
+      : path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
@@ -673,8 +679,8 @@ async function startServer() {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
-        middlewareMode: true,
-        ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        middlewareMode: { server: httpServer },
+        ws: { server: httpServer },
       },
       appType: 'spa',
     });
@@ -682,8 +688,9 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT) || 3000;
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Field Protocol // 8 server listening on http://localhost:${PORT}`);
+  const HOST = process.env.HOST || '0.0.0.0';
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Field Protocol // 8 server listening on http://${HOST}:${PORT}`);
   });
 }
 

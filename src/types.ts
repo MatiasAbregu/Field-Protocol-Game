@@ -114,3 +114,33 @@ export interface ActiveMissionSession {
 
 export type AppView = 'mision' | 'bitacora' | 'historial';
 
+export interface DesktopUpdateStatus {
+  state:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'not-available'
+    | 'downloading'
+    | 'downloaded'
+    | 'error';
+  version?: string;
+  percent?: number;
+  message?: string;
+}
+
+export interface DesktopUpdaterBridge {
+  getAppVersion: () => Promise<string>;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
+  openConfigFolder: () => Promise<void>;
+  onUpdateStatus: (callback: (status: DesktopUpdateStatus) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    desktopUpdater?: DesktopUpdaterBridge;
+  }
+}
+
+

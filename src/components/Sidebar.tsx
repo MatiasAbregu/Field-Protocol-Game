@@ -1,14 +1,15 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Atom,
   Award,
   Download,
   FlaskConical,
+  RefreshCw,
   TestTube2,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppView } from '../types.ts';
+import type { AppView, DesktopUpdateStatus } from '../types.ts';
 import { CHAPTERS_PER_RANK, type RankProgress } from '../utils/storage.ts';
 import { PlateCorners } from './SpecimenPlate.tsx';
 
@@ -44,6 +45,24 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopBridge = typeof window !== 'undefined' ? window.desktopUpdater : undefined;
+  const [appVersion, setAppVersion] = useState<string>('');
+  const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus>({ state: 'idle' });
+
+  useEffect(() => {
+    if (!desktopBridge) return;
+    let active = true;
+    desktopBridge.getAppVersion().then((ver) => {
+      if (active) setAppVersion(ver);
+    }).catch(() => {});
+    const unsubscribe = desktopBridge.onUpdateStatus((status) => {
+      if (active) setUpdateStatus(status);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [desktopBridge]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -212,6 +231,83 @@ export function Sidebar({
           >
             {importFeedback.message}
           </p>
+        )}
+
+        {desktopBridge && (
+          <div className="pt-3 border-t border-[#172433] space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+              <span>Versión de escritorio</span>
+              <span className="font-mono tabular-nums text-slate-300">
+                {appVersion ? `v${appVersion}` : '—'}
+              </span>
+            </div>
+
+            {updateStatus.state === 'available' && (
+              <button
+                type="button"
+                onClick={() => desktopBridge.downloadUpdate()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>Descargar v{updateStatus.version}</span>
+              </button>
+            )}
+
+            {updateStatus.state === 'downloading' && (
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs text-slate-300">
+                  <span>Descargando actualización...</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(updateStatus.percent ?? 0)}%
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#15202e] overflow-hidden">
+                  <div
+                    className="h-full bg-teal-500 transition-all duration-150"
+                    style={{ width: `${Math.min(100, Math.round(updateStatus.percent ?? 0))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {updateStatus.state === 'downloaded' && (
+              <button
+                type="button"
+                onClick={() => desktopBridge.installUpdate()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>Reiniciar e instalar</span>
+              </button>
+            )}
+
+            {(updateStatus.state === 'idle' ||
+              updateStatus.state === 'checking' ||
+              updateStatus.state === 'not-available' ||
+              updateStatus.state === 'error') && (
+              <button
+                type="button"
+                disabled={updateStatus.state === 'checking'}
+                onClick={() => desktopBridge.checkForUpdates()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-[#070b10] hover:bg-[#131e2b] disabled:opacity-60 text-slate-300 border border-[#1d2b3a] transition-colors"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    updateStatus.state === 'checking' ? 'animate-spin text-teal-400' : ''
+                  }`}
+                />
+                <span>
+                  {updateStatus.state === 'checking'
+                    ? 'Buscando actualizaciones...'
+                    : 'Buscar actualizaciones'}
+                </span>
+              </button>
+            )}
+
+            {updateStatus.message && updateStatus.state !== 'available' && updateStatus.state !== 'downloading' && (
+              <p className="text-xs text-slate-400 leading-snug">{updateStatus.message}</p>
+            )}
+          </div>
         )}
       </div>
     </div>

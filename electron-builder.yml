@@ -1,0 +1,37 @@
+appId: com.fieldprotocol8.app
+productName: Field Protocol 8
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-server/**/*
+  - electron/**/*
+  - node_modules/**/*
+  - package.json
+extraMetadata:
+  main: electron/main.cjs
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  category: public.app-category.education
+  target:
+    - dmg
+    - zip
+linux:
+  category: Education
+  target:
+    - AppImage
+publish:
+  provider: github
+  owner: TU_USUARIO_GITHUB
+  repo: TU_REPOSITORIO
+  releaseType: release

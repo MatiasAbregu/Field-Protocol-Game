@@ -1,0 +1,45 @@
+name: Publicar app de escritorio (Electron)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Compilar instaladores (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Instalar dependencias de la app web y servidor
+        run: npm ci
+
+      - name: Compilar frontend y servidor embebido
+        run: npm run desktop:prepare
+
+      - name: Instalar dependencias de Electron y actualizador automático
+        run: |
+          npm --prefix electron install --omit=dev
+          npm install --no-save electron@33.2.0 electron-builder@25.1.8
+
+      - name: Compilar y publicar instaladores en GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --config electron-builder.yml --publish always
