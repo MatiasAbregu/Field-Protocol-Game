@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { BitacoraView } from './components/BitacoraView.tsx';
 import { HistorialView } from './components/HistorialView.tsx';
+import { LabBackdrop } from './components/LabBackdrop.tsx';
 import { MissionView } from './components/MissionView.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import type {
@@ -14,6 +16,7 @@ import type {
 import {
   createInitialGameState,
   exportGameStateToFile,
+  getRankProgress,
   getTodayIsoDate,
   loadActiveMissionSession,
   loadGameState,
@@ -42,6 +45,8 @@ export default function App() {
     saveActiveMissionSession(activeSession);
   }, [activeSession]);
 
+  const rankProgress = getRankProgress(gameState.historialCapitulos.length);
+
   const handleExportJson = () => {
     exportGameStateToFile(gameState);
     setImportFeedback({
@@ -59,7 +64,7 @@ export default function App() {
       setActiveSession(null);
       setImportFeedback({
         type: 'success',
-        message: `Partida restaurada (Capítulo ${normalized.capituloActual}, ${normalized.bitacora.length} fichas).`,
+        message: `Partida restaurada (capítulo ${normalized.capituloActual}, ${normalized.bitacora.length} fichas).`,
       });
     } catch (err) {
       setImportFeedback({
@@ -83,10 +88,8 @@ export default function App() {
     nuevoResumenHistoria: string;
     nuevasFichas: FichaBitacora[];
   }) => {
-    setGameState((prev) => ({
-      capituloActual: prev.capituloActual + 1,
-      resumenHistoria: nuevoResumenHistoria,
-      historialCapitulos: [
+    setGameState((prev) => {
+      const updatedHistory = [
         ...prev.historialCapitulos,
         {
           capitulo: prev.capituloActual,
@@ -94,9 +97,33 @@ export default function App() {
           rama,
           fecha: getTodayIsoDate(),
         },
-      ],
-      bitacora: [...prev.bitacora, ...nuevasFichas],
-    }));
+      ];
+      const { rangoActual } = getRankProgress(updatedHistory.length);
+      return {
+        capituloActual: prev.capituloActual + 1,
+        rangoInvestigador: rangoActual,
+        resumenHistoria: nuevoResumenHistoria,
+        historialCapitulos: updatedHistory,
+        bitacora: [...prev.bitacora, ...nuevasFichas],
+      };
+    });
+  };
+
+  const handleDeleteHistoryChapter = (indexToRemove: number) => {
+    setGameState((prev) => {
+      const updatedHistory = prev.historialCapitulos.filter((_, idx) => idx !== indexToRemove);
+      const { rangoActual } = getRankProgress(updatedHistory.length);
+      const highestCompleted = updatedHistory.reduce(
+        (max, item) => Math.max(max, item.capitulo),
+        0,
+      );
+      return {
+        ...prev,
+        capituloActual: highestCompleted + 1,
+        rangoInvestigador: rangoActual,
+        historialCapitulos: updatedHistory,
+      };
+    });
   };
 
   const handleAddManualBitacora = (ficha: FichaBitacora) => {
@@ -119,74 +146,92 @@ export default function App() {
     setActiveView('mision');
     setImportFeedback({
       type: 'success',
-      message: 'Partida reiniciada al Capítulo 01.',
+      message: 'Partida reiniciada al capítulo 01.',
     });
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col lg:flex-row">
-      <header className="lg:hidden sticky top-0 z-30 h-14 bg-slate-900/95 backdrop-blur-xs border-b border-slate-800 px-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
-            aria-label="Abrir navegación"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <span className="font-display font-bold text-sm tracking-tight text-slate-50 truncate">
-            FCQ // PROTOCOL
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#070b10] text-slate-100 flex flex-col lg:flex-row">
+        <header className="lg:hidden sticky top-0 z-30 h-14 bg-[#0d141d]/95 backdrop-blur-xs border-b border-[#1d2b3a] px-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-[#15202e] hover:text-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+              aria-label="Abrir navegación"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="font-display font-bold text-sm tracking-tight text-slate-50 truncate">
+              Field Protocol // 8
+            </span>
+          </div>
+
+          <span className="font-mono text-xs tabular-nums text-teal-400 whitespace-nowrap shrink-0">
+            Cap. {String(gameState.capituloActual).padStart(2, '0')} · {gameState.bitacora.length} fichas
           </span>
-        </div>
+        </header>
 
-        <span className="font-mono text-xs tabular-nums text-cyan-400 whitespace-nowrap shrink-0">
-          Cap. {String(gameState.capituloActual).padStart(2, '0')} · {gameState.bitacora.length} fichas
-        </span>
-      </header>
+        <Sidebar
+          activeView={activeView}
+          onSelectView={setActiveView}
+          capituloActual={gameState.capituloActual}
+          totalBitacora={gameState.bitacora.length}
+          rankProgress={rankProgress}
+          onExportJson={handleExportJson}
+          onImportJsonFile={handleImportJsonFile}
+          importFeedback={importFeedback}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+        />
 
-      <Sidebar
-        activeView={activeView}
-        onSelectView={setActiveView}
-        capituloActual={gameState.capituloActual}
-        totalBitacora={gameState.bitacora.length}
-        onExportJson={handleExportJson}
-        onImportJsonFile={handleImportJsonFile}
-        importFeedback={importFeedback}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-      />
+        <main className="relative flex-1 min-w-0 overflow-hidden bg-[#070b10] px-4 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-10">
+          <LabBackdrop />
 
-      <main className="flex-1 min-w-0 px-4 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-10">
-        {activeView === 'mision' && (
-          <MissionView
-            capituloActual={gameState.capituloActual}
-            resumenHistoria={gameState.resumenHistoria}
-            activeSession={activeSession}
-            onSessionChange={setActiveSession}
-            onChapterCompleted={handleChapterCompleted}
-            onOpenBitacora={() => setActiveView('bitacora')}
-          />
-        )}
+          <div className="relative z-10">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeView}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeView === 'mision' && (
+                  <MissionView
+                    capituloActual={gameState.capituloActual}
+                    resumenHistoria={gameState.resumenHistoria}
+                    activeSession={activeSession}
+                    onSessionChange={setActiveSession}
+                    onChapterCompleted={handleChapterCompleted}
+                    onOpenBitacora={() => setActiveView('bitacora')}
+                  />
+                )}
 
-        {activeView === 'bitacora' && (
-          <BitacoraView
-            bitacora={gameState.bitacora}
-            capituloActual={gameState.capituloActual}
-            onAddManualEntry={handleAddManualBitacora}
-            onDeleteEntry={handleDeleteBitacoraEntry}
-          />
-        )}
+                {activeView === 'bitacora' && (
+                  <BitacoraView
+                    bitacora={gameState.bitacora}
+                    capituloActual={gameState.capituloActual}
+                    onAddManualEntry={handleAddManualBitacora}
+                    onDeleteEntry={handleDeleteBitacoraEntry}
+                  />
+                )}
 
-        {activeView === 'historial' && (
-          <HistorialView
-            gameState={gameState}
-            onExportJson={handleExportJson}
-            onImportJsonFile={handleImportJsonFile}
-            onResetGame={handleResetGame}
-          />
-        )}
-      </main>
-    </div>
+                {activeView === 'historial' && (
+                  <HistorialView
+                    gameState={gameState}
+                    onExportJson={handleExportJson}
+                    onImportJsonFile={handleImportJsonFile}
+                    onDeleteChapter={handleDeleteHistoryChapter}
+                    onResetGame={handleResetGame}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
+      </div>
+    </MotionConfig>
   );
 }

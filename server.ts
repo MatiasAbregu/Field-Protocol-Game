@@ -4,13 +4,19 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const VALID_BRANCHES = new Set(['Química', 'Física', 'Biología']);
 const VALID_CARD_TYPES = new Set(['Fórmula', 'Molécula', 'Elemento', 'Ley/Concepto']);
+const VALID_EXERCISE_TYPES = new Set([
+  'opcion_multiple',
+  'constructor_molecular',
+  'armado_formula',
+  'desarrollo_libre',
+]);
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 
@@ -31,16 +37,21 @@ function getAiClient(): GoogleGenAI {
 
 function mapGeminiError(error: unknown): { status: number; message: string } {
   const rawMessage = error instanceof Error ? error.message : String(error);
+  console.error('Gemini API error:', rawMessage);
 
   if (rawMessage === 'MISSING_API_KEY') {
     return {
       status: 500,
       message:
-        'Falta configurar GEMINI_API_KEY en el panel de Secrets para generar y evaluar misiones científicas.',
+        'Falta configurar GEMINI_API_KEY en el panel Settings > Secrets para generar y evaluar misiones científicas.',
     };
   }
 
-  if (rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('PERMISSION_DENIED') || rawMessage.includes('403')) {
+  if (
+    rawMessage.includes('API_KEY_INVALID') ||
+    rawMessage.includes('PERMISSION_DENIED') ||
+    rawMessage.includes('403')
+  ) {
     return {
       status: 403,
       message:
@@ -48,11 +59,32 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
     };
   }
 
+  if (rawMessage.includes('NOT_FOUND') || rawMessage.includes('404')) {
+    return {
+      status: 502,
+      message: `El modelo configurado (${MODEL_NAME}) no está disponible para esta clave o endpoint.`,
+    };
+  }
+
+  if (rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE') || rawMessage.includes('high demand')) {
+    return {
+      status: 503,
+      message:
+        'El servicio de Gemini está experimentando alta demanda temporal. Esperá unos segundos y volvé a intentarlo.',
+    };
+  }
+
   if (rawMessage.includes('RESOURCE_EXHAUSTED') || rawMessage.includes('429')) {
+    const isDailyOrQuotaZero =
+      rawMessage.toLowerCase().includes('day') ||
+      rawMessage.toLowerCase().includes('daily') ||
+      rawMessage.toLowerCase().includes('billing') ||
+      rawMessage.includes('limit: 0');
     return {
       status: 429,
-      message:
-        'Se alcanzó el límite de solicitudes de la API de Gemini. Esperá unos segundos y volvé a intentarlo.',
+      message: isDailyOrQuotaZero
+        ? 'Se agotó la cuota disponible de tu clave de Gemini (límite diario o de plan). Podés esperar al reinicio de cuota o configurar una clave con facturación en Settings > Secrets.'
+        : 'Se alcanzó el límite temporal de solicitudes o tokens por minuto de Gemini. Esperá entre 30 y 60 segundos y volvé a intentarlo.',
     };
   }
 
@@ -60,6 +92,36 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
     status: 500,
     message: 'Error al comunicarse con el motor científico de Gemini. Intentá nuevamente.',
   };
+}
+
+function isTransientGeminiError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('INCOMPLETE_AI_OUTPUT')
+  );
+}
+
+async function callWithRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries && isTransientGeminiError(err)) {
+        const delayMs = 1200 * Math.pow(2, attempt);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 function asTrimmedString(value: unknown, maxLength: number): string {
@@ -76,7 +138,6 @@ async function startServer() {
       const body = req.body ?? {};
       const rama = asTrimmedString(body.rama, 30);
       const tema = asTrimmedString(body.tema, 200);
-      const apunte = asTrimmedString(body.apunte, 30000);
       const resumenHistoria = asTrimmedString(body.resumenHistoria, 4000);
       const capituloActual = Number(body.capituloActual);
 
@@ -85,13 +146,7 @@ async function startServer() {
         return;
       }
       if (tema.length < 3) {
-        res.status(400).json({ error: 'Ingresá un título de tema de al menos 3 caracteres.' });
-        return;
-      }
-      if (apunte.length < 25) {
-        res.status(400).json({
-          error: 'Pegá el contenido del apunte o bibliografía (mínimo 25 caracteres) para anclar el problema.',
-        });
+        res.status(400).json({ error: 'Ingresá un título del tema de al menos 3 caracteres.' });
         return;
       }
       if (!Number.isInteger(capituloActual) || capituloActual < 1) {
@@ -102,88 +157,323 @@ async function startServer() {
       const ai = getAiClient();
 
       const systemInstruction = [
-        'Sos el diseñador científico de FCQ Field Protocol, un entrenamiento de rigor universitario (ingreso y primer año de Ciencias Químicas) ambientado en una estación de campo aislada en las Sierras de Córdoba, Argentina.',
-        'Usá español rioplatense claro, técnico y preciso ("vos", "debés", "calculá", "analizá").',
+        'Sos el diseñador científico de Field Protocol // 8, una plataforma de entrenamiento de rigor universitario (ingreso y primer año de Ciencias Químicas) ambientada en una estación de campo aislada en las Sierras de Córdoba, Argentina.',
+        'El jugador asume el rol de investigador científico en campo. Tenés PROHIBIDO usar la palabra "perito".',
+        'Escribí en español rioplatense natural ("vos", "debés", "calculá", "analizá") con ortografía, puntuación y tildes impecables.',
+        'REGLA DE ESTILO: No uses mayúsculas iniciales en cada palabra (nada de Title Case). Usá mayúscula solo al inicio de oración, en nombres propios o en siglas y símbolos científicos.',
         '',
-        'REGLAS ESTRICTAS DE ANCLAJE:',
-        '1. Tenés PROHIBIDO irte por las ramas o introducir leyes, fórmulas o temas de unidades ajenas al tema y apunte cargados por el jugador.',
-        '2. Trabajá EXCLUSIVAMENTE con los conceptos, ecuaciones, nomenclaturas y mecanismos presentes en el apunte del jugador (podés aportar únicamente constantes universales o masas molares estándar indispensables si el apunte no las lista, dándolas explícitamente como dato en el escenario).',
-        '3. NO des pistas, NO despejes las fórmulas del problema ni adelantes la respuesta en el briefingTecnico o en el escenarioProblema.',
-        '4. En escenarioProblema incluí datos precisos con unidades claras y, cuando resulte natural para entrenar el criterio del investigador, incluí exactamente 1 dato distractor realista e irrelevante para el cálculo.',
-        '5. En solucionReferencia redactá el desarrollo paso a paso completo, transparente y verificable (datos relevantes vs. distractor, planteo, despeje, unidades y resultado final exacto) para usarlo luego como patrón de evaluación.',
+        'REGLAS CIENTÍFICAS Y DE ENFOQUE:',
+        '1. Basate en fuentes científicas rigurosas de nivel universitario para la disciplina y el título exacto del tema pedido, manteniéndote enfocado en ese tema sin irte por las ramas ni mezclar unidades ajenas.',
+        '2. En guiaBriefing redactá tres apartados claros, breves, bien separados en párrafos cortos y fáciles de digerir:',
+        '   - tecnicismo: definición precisa, conceptos clave, variables, ecuaciones, enlaces o nomenclatura del tema, explicados con claridad y sin tecnicismos vacíos.',
+        '   - naturalidad: traducción simple y directa de qué significa este fenómeno o concepto en palabras cotidianas, sin jerga innecesaria.',
+        '   - ejemplosVidaReal: dos o tres situaciones concretas y reales donde esto ocurre o se aplica en el día a día.',
+        '3. NO des pistas, NO despejes las ecuaciones del problema ni adelantes la respuesta en guiaBriefing, escenarioProblema ni ejercicioInteractivo.',
+        '4. En escenarioProblema redactá la continuación narrativa en las Sierras de Córdoba con una situación concreta que exija aplicar exactamente las leyes, fórmulas o conceptos de este tema. Incluí todos los datos y unidades necesarios (y, cuando aporte rigor, 1 dato distractor realista e irrelevante para el cálculo).',
+        '5. En solucionReferencia redactá el desarrollo paso a paso completo, transparente y verificable (datos relevantes vs. distractor, planteo, despeje, unidades, estructura/opción correcta y resultado final exacto) para usarlo en la evaluación.',
+        '6. En ejercicioInteractivo elegí el formato interactivo MÁS ADECUADO al tema entre estas cuatro opciones exactas:',
+        '   - "constructor_molecular": OBLIGATORIO si el tema trata sobre estructura de Lewis, regla del octeto, electrones de valencia, enlaces químicos (covalente simple/doble/triple, dativo o iónico), polaridad molecular o formación de moléculas/iones. Cargá atomosPaleta con 5 o 6 símbolos químicos (los necesarios más distractores realistas) y dejá opciones, bloquesFormula y aspectosDesarrollo como [].',
+        '   - "armado_formula": IDEAL cuando el tema requiere balancear ecuaciones químicas, elegir o completar ecuaciones físicas, despejar variables, completar coeficientes estequiométricos, concentraciones, pH o magnitudes con unidades. Cargá bloquesFormula con 2 a 5 bloques ordenados (cada bloque con id corto, etiqueta clara, unidadSugerida si aplica o "" y fichasDisponibles con 3 a 5 opciones mezcladas incluyendo distractores, o [] si es ingreso numérico abierto), y dejá opciones, atomosPaleta y aspectosDesarrollo como [].',
+        '   - "opcion_multiple": IDEAL cuando el problema pide diagnosticar un fenómeno, predecir el sentido de un desplazamiento (equilibrio, ósmosis, acidez, cinética), identificar una especie o elegir un criterio científico comparando alternativas. Cargá exactamente 4 opciones en opciones (id "A", "B", "C", "D" y texto claro sin revelar cuál es correcta), y dejá atomosPaleta, bloquesFormula y aspectosDesarrollo como [].',
+        '   - "desarrollo_libre": IDEAL cuando el tema requiere diseñar un protocolo experimental de laboratorio, explicar un mecanismo biológico/metabólico paso a paso o argumentar un análisis cualitativo complejo. Cargá aspectosDesarrollo con 2 o 3 consignas breves y dejá opciones, atomosPaleta y bloquesFormula como [].',
+        '7. En ejercicioInteractivo.preguntaGuia redactá la consigna directa para esa pizarra interactiva sin revelar la solución.',
+        '8. OBLIGATORIO: Completá todos los campos de texto requeridos con contenido sustancial en español.',
       ].join('\n');
 
       const userPrompt = [
-        `CAPÍTULO ACTUAL: ${capituloActual}`,
-        `DISCIPLINA: ${rama}`,
-        `TEMA DEL CAPÍTULO: ${tema}`,
-        `RESUMEN NARRATIVO ACUMULADO DE LA HISTORIA:\n${resumenHistoria}`,
+        `Capítulo actual: ${capituloActual}`,
+        `Disciplina: ${rama}`,
+        `Título del tema: ${tema}`,
+        `Resumen narrativo acumulado de la historia:\n${resumenHistoria}`,
         '',
-        'APUNTE / BIBLIOGRAFÍA DEL JUGADOR (ANCLAJE OBLIGATORIO):',
-        '"""',
-        apunte,
-        '"""',
-        '',
-        'Generá la misión de este capítulo respetando estrictamente el esquema JSON solicitado.',
+        'Generá la misión completa de este capítulo respetando estrictamente el esquema JSON solicitado.',
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              tituloMision: {
-                type: Type.STRING,
-                description: 'Título inmersivo y preciso del capítulo de investigación.',
-              },
-              briefingTecnico: {
-                type: Type.STRING,
-                description:
-                  'Explicación clara y fundamentada del tema del apunte: fundamento, significado de variables/conceptos, por qué importa y su uso en la vida cotidiana. Sin resolver el problema.',
-              },
-              escenarioProblema: {
-                type: Type.STRING,
-                description:
-                  'Continuación narrativa en la estación de las Sierras de Córdoba con una situación concreta y todos los datos técnicos necesarios (incluyendo opcionalmente 1 dato distractor). Sin pistas ni solución.',
-              },
-              solucionReferencia: {
-                type: Type.STRING,
-                description:
-                  'Resolución paso a paso completa y rigurosa con ecuaciones, análisis de unidades y resultado final exacto.',
+      let parsedMission: {
+        tituloMision: string;
+        guiaBriefing: {
+          tecnicismo: string;
+          naturalidad: string;
+          ejemplosVidaReal: string;
+        };
+        escenarioProblema: string;
+        solucionReferencia: string;
+        ejercicioInteractivo: {
+          tipo: string;
+          preguntaGuia: string;
+          opciones: { id: string; texto: string }[];
+          atomosPaleta: string[];
+          bloquesFormula: {
+            id: string;
+            etiqueta: string;
+            unidadSugerida: string;
+            fichasDisponibles: string[];
+          }[];
+          aspectosDesarrollo: string[];
+        };
+      };
+
+      try {
+        parsedMission = await callWithRetry(async () => {
+          const response = await ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  tituloMision: {
+                    type: Type.STRING,
+                    description: 'Título inmersivo del capítulo en formato oración (sin mayúsculas innecesarias).',
+                  },
+                  guiaBriefing: {
+                    type: Type.OBJECT,
+                    description: 'Guía clara del tema dividida en tres apartados breves y bien redactados.',
+                    properties: {
+                      tecnicismo: {
+                        type: Type.STRING,
+                        description:
+                          'Definición precisa, variables, ecuaciones, enlaces o nomenclatura explicados con claridad en párrafos breves.',
+                      },
+                      naturalidad: {
+                        type: Type.STRING,
+                        description:
+                          'Explicación simple y cotidiana del concepto o fenómeno, sin jerga innecesaria.',
+                      },
+                      ejemplosVidaReal: {
+                        type: Type.STRING,
+                        description:
+                          'Situaciones concretas y reales de la vida diaria donde se observa o aplica este tema.',
+                      },
+                    },
+                    propertyOrdering: ['tecnicismo', 'naturalidad', 'ejemplosVidaReal'],
+                    required: ['tecnicismo', 'naturalidad', 'ejemplosVidaReal'],
+                  },
+                  escenarioProblema: {
+                    type: Type.STRING,
+                    description:
+                      'Continuación narrativa en las Sierras de Córdoba con una situación concreta, todos los datos numéricos/condiciones con unidades y opcionalmente 1 dato distractor. Sin pistas ni solución.',
+                  },
+                  solucionReferencia: {
+                    type: Type.STRING,
+                    description:
+                      'Resolución paso a paso completa y rigurosa con ecuaciones, análisis de unidades, configuración/opción correcta y resultado final exacto.',
+                  },
+                  ejercicioInteractivo: {
+                    type: Type.OBJECT,
+                    description: 'Configuración de la pizarra interactiva adecuada para resolver el problema.',
+                    properties: {
+                      tipo: {
+                        type: Type.STRING,
+                        description:
+                          'Exactamente uno de: opcion_multiple, constructor_molecular, armado_formula, desarrollo_libre.',
+                      },
+                      preguntaGuia: {
+                        type: Type.STRING,
+                        description: 'Consigna clara de qué debe seleccionar, construir o completar el investigador.',
+                      },
+                      opciones: {
+                        type: Type.ARRAY,
+                        description: 'Para opcion_multiple: exactamente 4 opciones A, B, C, D. Vacío para otros tipos.',
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            id: { type: Type.STRING },
+                            texto: { type: Type.STRING },
+                          },
+                          required: ['id', 'texto'],
+                        },
+                      },
+                      atomosPaleta: {
+                        type: Type.ARRAY,
+                        description: 'Para constructor_molecular: 5 o 6 símbolos atómicos sugeridos. Vacío para otros tipos.',
+                        items: { type: Type.STRING },
+                      },
+                      bloquesFormula: {
+                        type: Type.ARRAY,
+                        description: 'Para armado_formula: 2 a 5 campos estructurados. Vacío para otros tipos.',
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            id: { type: Type.STRING },
+                            etiqueta: { type: Type.STRING },
+                            unidadSugerida: { type: Type.STRING },
+                            fichasDisponibles: {
+                              type: Type.ARRAY,
+                              items: { type: Type.STRING },
+                            },
+                          },
+                          required: ['id', 'etiqueta', 'unidadSugerida', 'fichasDisponibles'],
+                        },
+                      },
+                      aspectosDesarrollo: {
+                        type: Type.ARRAY,
+                        description: 'Para desarrollo_libre: 2 o 3 consignas o secciones de análisis. Vacío para otros tipos.',
+                        items: { type: Type.STRING },
+                      },
+                    },
+                    required: [
+                      'tipo',
+                      'preguntaGuia',
+                      'opciones',
+                      'atomosPaleta',
+                      'bloquesFormula',
+                      'aspectosDesarrollo',
+                    ],
+                  },
+                },
+                propertyOrdering: [
+                  'tituloMision',
+                  'guiaBriefing',
+                  'escenarioProblema',
+                  'solucionReferencia',
+                  'ejercicioInteractivo',
+                ],
+                required: [
+                  'tituloMision',
+                  'guiaBriefing',
+                  'escenarioProblema',
+                  'solucionReferencia',
+                  'ejercicioInteractivo',
+                ],
               },
             },
-            required: ['tituloMision', 'briefingTecnico', 'escenarioProblema', 'solucionReferencia'],
-          },
-        },
-      });
+          });
 
-      const rawText = response.text?.trim();
-      if (!rawText) {
-        res.status(502).json({ error: 'El modelo no devolvió contenido. Volvé a intentar.' });
-        return;
+          const rawText = response.text?.trim();
+          if (!rawText) {
+            throw new Error('INCOMPLETE_AI_OUTPUT');
+          }
+
+          const parsed = JSON.parse(rawText);
+          const tituloMision = typeof parsed.tituloMision === 'string' ? parsed.tituloMision.trim() : '';
+          const guia = parsed.guiaBriefing ?? {};
+          const tecnicismo = typeof guia.tecnicismo === 'string' ? guia.tecnicismo.trim() : '';
+          const naturalidad = typeof guia.naturalidad === 'string' ? guia.naturalidad.trim() : '';
+          const ejemplosVidaReal =
+            typeof guia.ejemplosVidaReal === 'string' ? guia.ejemplosVidaReal.trim() : '';
+          const escenarioProblema =
+            typeof parsed.escenarioProblema === 'string' ? parsed.escenarioProblema.trim() : '';
+          const solucionReferencia =
+            typeof parsed.solucionReferencia === 'string' ? parsed.solucionReferencia.trim() : '';
+
+          const rawEj = parsed.ejercicioInteractivo ?? {};
+          const rawTipo = typeof rawEj.tipo === 'string' ? rawEj.tipo.trim() : '';
+          let tipo = VALID_EXERCISE_TYPES.has(rawTipo) ? rawTipo : 'desarrollo_libre';
+          const preguntaGuia =
+            typeof rawEj.preguntaGuia === 'string' && rawEj.preguntaGuia.trim().length >= 8
+              ? rawEj.preguntaGuia.trim()
+              : 'Resolvé el problema usando los controles de la pizarra y justificá tu procedimiento.';
+
+          const opciones = Array.isArray(rawEj.opciones)
+            ? rawEj.opciones
+                .slice(0, 4)
+                .map((op: Record<string, unknown>, idx: number) => ({
+                  id:
+                    typeof op?.id === 'string' && op.id.trim()
+                      ? op.id.trim().slice(0, 4)
+                      : ['A', 'B', 'C', 'D'][idx] || String(idx + 1),
+                  texto: typeof op?.texto === 'string' ? op.texto.trim() : '',
+                }))
+                .filter((op: { id: string; texto: string }) => op.texto.length > 0)
+            : [];
+
+          const atomosPaleta = Array.isArray(rawEj.atomosPaleta)
+            ? rawEj.atomosPaleta
+                .map((sym: unknown) => (typeof sym === 'string' ? sym.trim() : ''))
+                .filter((sym: string) => sym.length > 0 && sym.length <= 4)
+                .slice(0, 8)
+            : [];
+
+          const bloquesFormula = Array.isArray(rawEj.bloquesFormula)
+            ? rawEj.bloquesFormula
+                .slice(0, 6)
+                .map((b: Record<string, unknown>, idx: number) => ({
+                  id:
+                    typeof b?.id === 'string' && b.id.trim()
+                      ? b.id.trim().slice(0, 40)
+                      : `bloque_${idx + 1}`,
+                  etiqueta: typeof b?.etiqueta === 'string' ? b.etiqueta.trim() : '',
+                  unidadSugerida: typeof b?.unidadSugerida === 'string' ? b.unidadSugerida.trim() : '',
+                  fichasDisponibles: Array.isArray(b?.fichasDisponibles)
+                    ? b.fichasDisponibles
+                        .map((f: unknown) => (typeof f === 'string' ? f.trim() : ''))
+                        .filter((f: string) => f.length > 0)
+                        .slice(0, 6)
+                    : [],
+                }))
+                .filter((b: { etiqueta: string }) => b.etiqueta.length > 0)
+            : [];
+
+          const aspectosDesarrollo = Array.isArray(rawEj.aspectosDesarrollo)
+            ? rawEj.aspectosDesarrollo
+                .map((a: unknown) => (typeof a === 'string' ? a.trim() : ''))
+                .filter((a: string) => a.length > 0)
+                .slice(0, 4)
+            : [];
+
+          if (tipo === 'opcion_multiple' && opciones.length < 2) {
+            tipo = 'desarrollo_libre';
+          }
+          if (tipo === 'armado_formula' && bloquesFormula.length < 1) {
+            tipo = 'desarrollo_libre';
+          }
+          if (tipo === 'constructor_molecular' && atomosPaleta.length < 2) {
+            atomosPaleta.push('C', 'H', 'O', 'N', 'Cl');
+          }
+          if (tipo === 'desarrollo_libre' && aspectosDesarrollo.length === 0) {
+            aspectosDesarrollo.push(
+              'Principio científico y datos relevantes',
+              'Desarrollo o protocolo de intervención',
+              'Conclusión verificable',
+            );
+          }
+
+          if (
+            tituloMision.length < 3 ||
+            tecnicismo.length < 30 ||
+            naturalidad.length < 30 ||
+            ejemplosVidaReal.length < 30 ||
+            escenarioProblema.length < 40 ||
+            solucionReferencia.length < 20
+          ) {
+            throw new Error('INCOMPLETE_AI_OUTPUT');
+          }
+
+          return {
+            tituloMision,
+            guiaBriefing: {
+              tecnicismo,
+              naturalidad,
+              ejemplosVidaReal,
+            },
+            escenarioProblema,
+            solucionReferencia,
+            ejercicioInteractivo: {
+              tipo,
+              preguntaGuia,
+              opciones,
+              atomosPaleta,
+              bloquesFormula,
+              aspectosDesarrollo,
+            },
+          };
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'INCOMPLETE_AI_OUTPUT') {
+          res.status(502).json({
+            error:
+              'La IA devolvió una misión incompleta. Volvé a presionar "Generar capítulo".',
+          });
+          return;
+        }
+        throw err;
       }
 
-      const parsed = JSON.parse(rawText);
-      if (
-        typeof parsed.tituloMision !== 'string' ||
-        typeof parsed.briefingTecnico !== 'string' ||
-        typeof parsed.escenarioProblema !== 'string' ||
-        typeof parsed.solucionReferencia !== 'string'
-      ) {
-        res.status(502).json({ error: 'Formato de misión inválido recibido desde la IA.' });
-        return;
-      }
-
-      res.json({
-        tituloMision: parsed.tituloMision.trim(),
-        briefingTecnico: parsed.briefingTecnico.trim(),
-        escenarioProblema: parsed.escenarioProblema.trim(),
-        solucionReferencia: parsed.solucionReferencia.trim(),
-      });
+      res.json(parsedMission);
     } catch (error) {
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ error: mapped.message });
@@ -195,11 +485,12 @@ async function startServer() {
       const body = req.body ?? {};
       const rama = asTrimmedString(body.rama, 30);
       const tema = asTrimmedString(body.tema, 200);
-      const apunte = asTrimmedString(body.apunte, 30000);
       const resumenHistoria = asTrimmedString(body.resumenHistoria, 4000);
       const tituloMision = asTrimmedString(body.tituloMision, 300);
       const escenarioProblema = asTrimmedString(body.escenarioProblema, 10000);
       const solucionReferencia = asTrimmedString(body.solucionReferencia, 10000);
+      const tipoEjercicio = asTrimmedString(body.tipoEjercicio, 40);
+      const resumenInteractivo = asTrimmedString(body.resumenInteractivo, 8000);
       const intentoUsuario = asTrimmedString(body.intentoUsuario, 10000);
       const capituloActual = Number(body.capituloActual);
 
@@ -207,9 +498,9 @@ async function startServer() {
         res.status(400).json({ error: 'Faltan datos de la misión activa para evaluar.' });
         return;
       }
-      if (intentoUsuario.length < 5) {
+      if (intentoUsuario.length < 5 && resumenInteractivo.length < 5) {
         res.status(400).json({
-          error: 'Escribí tu planteo, ecuaciones y resultado en la pizarra antes de ejecutar la solución.',
+          error: 'Completá la configuración interactiva y tu justificación en la pizarra antes de ejecutar la solución.',
         });
         return;
       }
@@ -221,126 +512,145 @@ async function startServer() {
       const ai = getAiClient();
 
       const systemInstruction = [
-        'Sos el Evaluador Socrático y perito científico jefe de FCQ Field Protocol (nivel ingreso/primer año universitario en Ciencias Químicas).',
-        'Usá español rioplatense claro, directo y riguroso.',
+        'Sos el evaluador socrático e investigador jefe de Field Protocol // 8 (nivel ingreso y primer año universitario en Ciencias Químicas).',
+        'El jugador es un investigador científico de campo. Tenés PROHIBIDO usar la palabra "perito".',
+        'Usá español rioplatense natural, con ortografía, puntuación y tildes impecables. No uses Title Case en títulos ni nombres de fichas (usá mayúscula solo al inicio de oración, nombres propios o símbolos científicos).',
         '',
         'CRITERIOS DE EVALUACIÓN:',
-        '1. Compará el intento del jugador contra la solución de referencia, los datos del escenario y el rigor del apunte.',
-        '2. Marcá esCorrecto = true SOLO si el razonamiento, planteo científico (fórmulas, estequiometría, leyes o explicación biológica) y resultado final con unidades son correctos (aceptando equivalencias válidas y tolerancia de redondeo razonable).',
-        '3. Si el intento es incompleto, carece de justificación científica cuando el problema la exige, omite unidades clave, cae en el dato distractor o presenta errores conceptuales/numéricos, marcá esCorrecto = false.',
+        '1. Evaluá TODO EL CONJUNTO enviado por el jugador: tanto su selección, configuración molecular o bloques armados en la pizarra interactiva COMO su justificación/planteo escrito.',
+        '2. Marcá esCorrecto = true SOLO si la configuración/selección interactiva Y el razonamiento científico (justificación, fórmulas, estequiometría, enlaces, unidades o explicación) son correctos y coherentes entre sí (aceptando equivalencias válidas y redondeo razonable).',
+        '3. Si la opción elegida es incorrecta, si la molécula/octeto construido tiene pares o enlaces erróneos, si faltan unidades o valores clave en los bloques, o si la justificación es superficial o errónea, marcá esCorrecto = false.',
         '',
         'COMPORTAMIENTO SI esCorrecto = false:',
-        '- Tenés TERMINANTEMENTE PROHIBIDO dar la respuesta correcta, mostrar el valor numérico final o despejar la fórmula por el jugador.',
-        '- En narrativaResultado: narrá la consecuencia física, química o biológica realista de ese error específico en la estación de campo de las Sierras de Córdoba.',
-        '- En pistaSocratica: formulá una pregunta guía o pista conceptual breve para que el jugador detecte por sí mismo dónde falló su razonamiento.',
+        '- Tenés TERMINANTEMENTE PROHIBIDO dar la respuesta correcta, decir cuál opción/átomo/enlace/número es el correcto o despejar la fórmula por el jugador.',
+        '- En narrativaResultado: narrá la consecuencia física, química o biológica realista de esa elección o configuración exacta del jugador en la estación de campo de las Sierras de Córdoba.',
+        '- En pistaSocratica: formulá una pregunta guía o pista conceptual breve para que el jugador detecte por sí mismo el fallo en su selección, armado o razonamiento.',
         '- Dejá nuevoResumenHistoria como "" y nuevasFichas como [].',
         '',
         'COMPORTAMIENTO SI esCorrecto = true:',
         '- En narrativaResultado: narrá el éxito de la intervención científica y su impacto inmediato en la estación de campo.',
         '- En pistaSocratica: dejá "" o un comentario breve validando el método científico aplicado.',
         '- En nuevoResumenHistoria: redactá una versión actualizada del resumen acumulado de la historia (2 a 4 oraciones en segunda persona) que integre el resumen previo con este nuevo logro para sostener la continuidad narrativa.',
-        '- En nuevasFichas: extraé entre 1 y 3 fichas científicas clave aplicadas en este capítulo. Cada ficha debe tener tipo ("Fórmula", "Molécula", "Elemento" o "Ley/Concepto"), nombre, expresion (ecuación, fórmula o símbolo), explicacion (clara, explicando cada variable o mecanismo) y usoCotidiano (ejemplo concreto del día a día).',
+        '- En nuevasFichas: extraé entre 1 y 3 fichas científicas clave aplicadas en este capítulo. Cada ficha debe tener tipo ("Fórmula", "Molécula", "Elemento" o "Ley/Concepto"), nombre (en formato oración, sin Title Case), expresion (ecuación, fórmula o símbolo), explicacion (clara, explicando cada variable o mecanismo) y usoCotidiano (ejemplo concreto del día a día).',
       ].join('\n');
 
       const userPrompt = [
-        `CAPÍTULO: ${capituloActual} | DISCIPLINA: ${rama} | TEMA: ${tema}`,
-        `TÍTULO DE MISIÓN: ${tituloMision}`,
-        `RESUMEN PREVIO DE LA HISTORIA:\n${resumenHistoria}`,
+        `Capítulo: ${capituloActual} | Disciplina: ${rama} | Tema: ${tema}`,
+        `Título de misión: ${tituloMision}`,
+        `Modalidad interactiva: ${tipoEjercicio || 'desarrollo_libre'}`,
+        `Resumen previo de la historia:\n${resumenHistoria}`,
         '',
-        `ESCENARIO DEL PROBLEMA:\n${escenarioProblema}`,
+        `Escenario del problema:\n${escenarioProblema}`,
         '',
-        `APUNTE DE REFERENCIA:\n${apunte.slice(0, 12000)}`,
+        `Solución de referencia (confidencial para el jugador):\n${solucionReferencia}`,
         '',
-        `SOLUCIÓN DE REFERENCIA (CONFIDENCIAL PARA EL JUGADOR):\n${solucionReferencia}`,
-        '',
-        `PLANTEO Y SOLUCIÓN DEL JUGADOR:\n"""\n${intentoUsuario}\n"""`,
+        resumenInteractivo
+          ? `Configuración / selección interactiva del jugador:\n"""\n${resumenInteractivo}\n"""\n`
+          : '',
+        `Justificación y planteo del jugador:\n"""\n${intentoUsuario || '(Sin justificación escrita)'}\n"""`,
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              esCorrecto: {
-                type: Type.BOOLEAN,
-                description: 'True si el planteo, razonamiento y resultado científico son correctos.',
-              },
-              narrativaResultado: {
-                type: Type.STRING,
-                description:
-                  'Consecuencia realista del error en la historia (si es incorrecto) o éxito de la intervención (si es correcto).',
-              },
-              pistaSocratica: {
-                type: Type.STRING,
-                description:
-                  'Pregunta guía o pista conceptual sin revelar la respuesta (si es incorrecto), o cadena vacía si es correcto.',
-              },
-              nuevoResumenHistoria: {
-                type: Type.STRING,
-                description: 'Resumen narrativo acumulado actualizado si es correcto; cadena vacía si es incorrecto.',
-              },
-              nuevasFichas: {
-                type: Type.ARRAY,
-                description: 'Entre 1 y 3 fichas científicas desbloqueadas si es correcto; vacío si es incorrecto.',
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    tipo: {
-                      type: Type.STRING,
-                      description: 'Debe ser exactamente: Fórmula, Molécula, Elemento o Ley/Concepto.',
+      const parsedEvaluation = await callWithRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                esCorrecto: {
+                  type: Type.BOOLEAN,
+                  description: 'True si tanto la configuración interactiva como el razonamiento y resultado son correctos.',
+                },
+                narrativaResultado: {
+                  type: Type.STRING,
+                  description:
+                    'Consecuencia realista del error en la historia (si es incorrecto) o éxito de la intervención (si es correcto).',
+                },
+                pistaSocratica: {
+                  type: Type.STRING,
+                  description:
+                    'Pregunta guía o pista conceptual sin revelar la respuesta (si es incorrecto), o cadena vacía si es correcto.',
+                },
+                nuevoResumenHistoria: {
+                  type: Type.STRING,
+                  description: 'Resumen narrativo acumulado actualizado si es correcto; cadena vacía si es incorrecto.',
+                },
+                nuevasFichas: {
+                  type: Type.ARRAY,
+                  description: 'Entre 1 y 3 fichas científicas desbloqueadas si es correcto; vacío si es incorrecto.',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      tipo: {
+                        type: Type.STRING,
+                        description: 'Debe ser exactamente: Fórmula, Molécula, Elemento o Ley/Concepto.',
+                      },
+                      nombre: { type: Type.STRING },
+                      expresion: { type: Type.STRING },
+                      explicacion: { type: Type.STRING },
+                      usoCotidiano: { type: Type.STRING },
                     },
-                    nombre: { type: Type.STRING },
-                    expresion: { type: Type.STRING },
-                    explicacion: { type: Type.STRING },
-                    usoCotidiano: { type: Type.STRING },
+                    required: ['tipo', 'nombre', 'expresion', 'explicacion', 'usoCotidiano'],
                   },
-                  required: ['tipo', 'nombre', 'expresion', 'explicacion', 'usoCotidiano'],
                 },
               },
+              required: [
+                'esCorrecto',
+                'narrativaResultado',
+                'pistaSocratica',
+                'nuevoResumenHistoria',
+                'nuevasFichas',
+              ],
             },
-            required: [
-              'esCorrecto',
-              'narrativaResultado',
-              'pistaSocratica',
-              'nuevoResumenHistoria',
-              'nuevasFichas',
-            ],
           },
-        },
+        });
+
+        const rawText = response.text?.trim();
+        if (!rawText) {
+          throw new Error('INCOMPLETE_AI_OUTPUT');
+        }
+
+        const parsed = JSON.parse(rawText);
+        const esCorrecto = Boolean(parsed.esCorrecto);
+        const narrativaResultado = String(parsed.narrativaResultado ?? '').trim();
+        const pistaSocratica = String(parsed.pistaSocratica ?? '').trim();
+
+        if (narrativaResultado.length < 15 || (!esCorrecto && pistaSocratica.length < 10)) {
+          throw new Error('INCOMPLETE_AI_OUTPUT');
+        }
+
+        const rawFichas = Array.isArray(parsed.nuevasFichas) ? parsed.nuevasFichas : [];
+        const sanitizedFichas = esCorrecto
+          ? rawFichas.slice(0, 3).map((item: Record<string, unknown>) => ({
+              tipo: VALID_CARD_TYPES.has(String(item.tipo)) ? String(item.tipo) : 'Ley/Concepto',
+              nombre: String(item.nombre ?? '').trim() || 'Concepto científico',
+              expresion: String(item.expresion ?? '').trim() || '—',
+              explicacion: String(item.explicacion ?? '').trim(),
+              usoCotidiano: String(item.usoCotidiano ?? '').trim(),
+            }))
+          : [];
+
+        return {
+          esCorrecto,
+          narrativaResultado,
+          pistaSocratica,
+          nuevoResumenHistoria: esCorrecto ? String(parsed.nuevoResumenHistoria ?? '').trim() : '',
+          nuevasFichas: sanitizedFichas,
+        };
       });
 
-      const rawText = response.text?.trim();
-      if (!rawText) {
-        res.status(502).json({ error: 'El evaluador no devolvió respuesta. Volvé a intentar.' });
+      res.json(parsedEvaluation);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INCOMPLETE_AI_OUTPUT') {
+        res.status(502).json({
+          error: 'El evaluador devolvió una respuesta incompleta. Volvé a presionar "Ejecutar solución".',
+        });
         return;
       }
-
-      const parsed = JSON.parse(rawText);
-      const esCorrecto = Boolean(parsed.esCorrecto);
-
-      const rawFichas = Array.isArray(parsed.nuevasFichas) ? parsed.nuevasFichas : [];
-      const sanitizedFichas = esCorrecto
-        ? rawFichas.slice(0, 3).map((item: Record<string, unknown>) => ({
-            tipo: VALID_CARD_TYPES.has(String(item.tipo)) ? String(item.tipo) : 'Ley/Concepto',
-            nombre: String(item.nombre ?? '').trim() || 'Concepto científico',
-            expresion: String(item.expresion ?? '').trim() || '—',
-            explicacion: String(item.explicacion ?? '').trim(),
-            usoCotidiano: String(item.usoCotidiano ?? '').trim(),
-          }))
-        : [];
-
-      res.json({
-        esCorrecto,
-        narrativaResultado: String(parsed.narrativaResultado ?? '').trim(),
-        pistaSocratica: String(parsed.pistaSocratica ?? '').trim(),
-        nuevoResumenHistoria: esCorrecto ? String(parsed.nuevoResumenHistoria ?? '').trim() : '',
-        nuevasFichas: sanitizedFichas,
-      });
-    } catch (error) {
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ error: mapped.message });
     }
@@ -373,7 +683,7 @@ async function startServer() {
 
   const PORT = Number(process.env.PORT) || 3000;
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`FCQ Field Protocol server listening on http://localhost:${PORT}`);
+    console.log(`Field Protocol // 8 server listening on http://localhost:${PORT}`);
   });
 }
 

@@ -2,16 +2,27 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Atom,
+  Beaker,
+  BookOpen,
   BookOpenCheck,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Dna,
   FlaskConical,
   HelpCircle,
   Loader2,
+  Microscope,
   RotateCcw,
-  Send,
+  TestTube2,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ActiveMissionSession, FichaBitacora, RamaCientifica } from '../types.ts';
 import { evaluateMissionAttempt, generateMissionChapter } from '../services/api.ts';
+import { createDefaultRespuestaInteractiva } from '../utils/storage.ts';
+import { InteractiveExerciseBoard, buildInteractiveSummary } from './InteractiveExerciseBoard.tsx';
+import { DisciplineMotif, PlateCorners, extractSpecimenSymbol } from './SpecimenPlate.tsx';
 
 interface MissionViewProps {
   capituloActual: number;
@@ -27,15 +38,41 @@ interface MissionViewProps {
   onOpenBitacora: () => void;
 }
 
-const BRANCHES: RamaCientifica[] = ['Química', 'Física', 'Biología'];
+const BRANCH_OPTIONS: {
+  id: RamaCientifica;
+  icon: React.ComponentType<{ className?: string }>;
+  activeClass: string;
+}[] = [
+  {
+    id: 'Química',
+    icon: FlaskConical,
+    activeClass: 'bg-emerald-500 text-slate-950 font-semibold',
+  },
+  {
+    id: 'Física',
+    icon: Atom,
+    activeClass: 'bg-sky-500 text-slate-950 font-semibold',
+  },
+  {
+    id: 'Biología',
+    icon: Dna,
+    activeClass: 'bg-amber-500 text-slate-950 font-semibold',
+  },
+];
 
 const BRANCH_TEXT_CLASS: Record<RamaCientifica, string> = {
   Química: 'text-emerald-400',
-  Física: 'text-cyan-400',
+  Física: 'text-sky-400',
   Biología: 'text-amber-400',
 };
 
-const FIELD_STATION_IMAGE = '/src/assets/images/field_station_cordoba_1796712353357.jpg';
+const BRANCH_ACCENT_GRADIENT: Record<RamaCientifica, string> = {
+  Química: 'from-transparent via-emerald-400/60 to-transparent',
+  Física: 'from-transparent via-sky-400/60 to-transparent',
+  Biología: 'from-transparent via-amber-400/60 to-transparent',
+};
+
+const LAB_WORKBENCH_IMAGE = '/src/assets/images/lab_workbench_cordoba_1796715468777.jpg';
 
 export function MissionView({
   capituloActual,
@@ -47,7 +84,7 @@ export function MissionView({
 }: MissionViewProps) {
   const [rama, setRama] = useState<RamaCientifica>('Química');
   const [tema, setTema] = useState('');
-  const [apunte, setApunte] = useState('');
+  const [bookPage, setBookPage] = useState<0 | 1>(0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -62,24 +99,23 @@ export function MissionView({
       setErrorMessage('Ingresá el título del tema (mínimo 3 caracteres).');
       return;
     }
-    if (apunte.trim().length < 25) {
-      setErrorMessage('Pegá el texto de tu apunte o bibliografía (mínimo 25 caracteres) para anclar el desafío.');
-      return;
-    }
 
     setIsGenerating(true);
     try {
       const mission = await generateMissionChapter({
         rama,
         tema: tema.trim(),
-        apunte: apunte.trim(),
         capituloActual,
         resumenHistoria,
       });
 
+      setBookPage(0);
       onSessionChange({
         mission,
         intentoUsuario: '',
+        respuestaInteractiva: createDefaultRespuestaInteractiva(
+          mission.ejercicioInteractivo.atomosPaleta,
+        ),
         lastFeedback: null,
         completedChapter: false,
       });
@@ -96,9 +132,14 @@ export function MissionView({
     if (!activeSession || activeSession.completedChapter) return;
     setErrorMessage(null);
 
-    const attempt = activeSession.intentoUsuario.trim();
-    if (attempt.length < 5) {
-      setErrorMessage('Escribí tu planteo, fórmulas y resultado final antes de ejecutar la solución.');
+    const { resumenInteractivo, combinedJustification, validationError } = buildInteractiveSummary(
+      activeSession.mission.ejercicioInteractivo,
+      activeSession.respuestaInteractiva,
+      activeSession.intentoUsuario,
+    );
+
+    if (validationError) {
+      setErrorMessage(validationError);
       return;
     }
 
@@ -107,13 +148,14 @@ export function MissionView({
       const feedback = await evaluateMissionAttempt({
         rama: activeSession.mission.rama,
         tema: activeSession.mission.tema,
-        apunte: activeSession.mission.apunte,
         capituloActual: activeSession.mission.capitulo,
         resumenHistoria,
         tituloMision: activeSession.mission.tituloMision,
         escenarioProblema: activeSession.mission.escenarioProblema,
         solucionReferencia: activeSession.mission.solucionReferencia,
-        intentoUsuario: attempt,
+        tipoEjercicio: activeSession.mission.ejercicioInteractivo.tipo,
+        resumenInteractivo,
+        intentoUsuario: combinedJustification,
       });
 
       onSessionChange({
@@ -140,12 +182,13 @@ export function MissionView({
   const handleAdvanceChapter = () => {
     onSessionChange(null);
     setTema('');
-    setApunte('');
+    setBookPage(0);
     setErrorMessage(null);
   };
 
   const handleAbortActiveMission = () => {
     onSessionChange(null);
+    setBookPage(0);
     setConfirmResetMission(false);
     setErrorMessage(null);
   };
@@ -155,67 +198,88 @@ export function MissionView({
       <div className="max-w-5xl mx-auto space-y-8">
         <header className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono tabular-nums">
+            <Beaker className="h-3.5 w-3.5 text-teal-400" />
             <span>Capítulo {String(capituloActual).padStart(2, '0')}</span>
             <span aria-hidden="true">·</span>
-            <span>Fase de Carga Temática</span>
+            <span>Mesada de investigación</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-50 text-balance">
-            Preparar Unidad de Investigación
+            Preparar unidad de investigación
           </h2>
           <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-            Cargá la disciplina, el tema y el apunte bibliográfico que querés entrenar. La situación de campo se construirá exclusivamente con ese material.
+            Elegí la disciplina y escribí el título del tema que querés entrenar. El motor científico armará la guía teórica y el problema de campo con rigor universitario.
           </p>
         </header>
 
         <section
-          aria-label="Contexto narrativo actual"
-          className="grid grid-cols-1 md:grid-cols-12 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden items-stretch"
+          aria-label="Contexto narrativo y laboratorio"
+          className="lab-plate rounded-lg overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch"
         >
-          <div className="md:col-span-5 relative min-h-[180px] bg-slate-950">
+          <PlateCorners />
+          <div className="md:col-span-5 relative min-h-[210px] bg-[#060a10] border-b md:border-b-0 md:border-r border-[#172433]">
             {!imageLoadFailed ? (
               <img
-                src={FIELD_STATION_IMAGE}
-                alt="Estación científica de campo en las Sierras de Córdoba al anochecer"
+                src={LAB_WORKBENCH_IMAGE}
+                alt="Mesa de laboratorio químico con matraces Erlenmeyer, bureta de titulación y balanza analítica"
                 referrerPolicy="no-referrer"
                 onError={() => setImageLoadFailed(true)}
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-slate-950 text-slate-400">
-                <FlaskConical className="h-8 w-8 text-cyan-400 mb-2" />
-                <span className="text-xs font-medium">Estación Sierras de Córdoba</span>
+              <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[#060a10] text-slate-400">
+                <FlaskConical className="h-8 w-8 text-teal-400 mb-2" />
+                <span className="text-xs font-medium">Laboratorio Sierras de Córdoba</span>
               </div>
             )}
           </div>
-          <div className="md:col-span-7 p-6 flex flex-col justify-center space-y-2.5">
-            <p className="text-xs font-medium text-cyan-400">Bitácora de Campaña</p>
-            <p className="text-sm sm:text-base text-slate-200 leading-relaxed">{resumenHistoria}</p>
+          <div className="relative md:col-span-7 p-6 sm:p-7 flex flex-col justify-center space-y-3 overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-4 -bottom-4 text-teal-400 opacity-[0.07]"
+            >
+              <DisciplineMotif rama={rama} className="w-28 h-28" />
+            </div>
+            <div className="relative z-10 flex items-center gap-2 text-xs font-medium text-teal-400">
+              <Microscope className="h-4 w-4 shrink-0" />
+              <span>Bitácora de campaña · Estación Sierras de Córdoba</span>
+            </div>
+            <p className="relative z-10 text-sm sm:text-base text-slate-200 leading-relaxed">
+              {resumenHistoria}
+            </p>
           </div>
         </section>
 
         <form
           onSubmit={handleGenerateChapter}
-          className="bg-slate-900 border border-slate-800 rounded-xl p-6 sm:p-8 space-y-6"
+          className="lab-plate rounded-lg overflow-hidden p-6 sm:p-8 space-y-6"
         >
+          <div
+            aria-hidden="true"
+            className={`absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r ${BRANCH_ACCENT_GRADIENT[rama]}`}
+          />
+          <PlateCorners />
+
           <div className="space-y-2.5">
             <label className="block text-sm font-medium text-slate-200">
-              Disciplina Científica
+              Disciplina científica
             </label>
-            <div className="inline-flex flex-wrap gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-lg">
-              {BRANCHES.map((branchOption) => {
-                const selected = rama === branchOption;
+            <div className="inline-flex flex-wrap gap-1.5 p-1 bg-[#060a10] border border-[#1d2b3a] rounded-lg">
+              {BRANCH_OPTIONS.map((option) => {
+                const Icon = option.icon;
+                const selected = rama === option.id;
                 return (
                   <button
-                    key={branchOption}
+                    key={option.id}
                     type="button"
-                    onClick={() => setRama(branchOption)}
-                    className={`px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+                    onClick={() => setRama(option.id)}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                       selected
-                        ? 'bg-cyan-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/70'
+                        ? option.activeClass
+                        : 'text-slate-300 hover:text-slate-100 hover:bg-[#141f2c]'
                     }`}
                   >
-                    {branchOption}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{option.id}</span>
                   </button>
                 );
               })}
@@ -224,35 +288,15 @@ export function MissionView({
 
           <div className="space-y-2">
             <label htmlFor="tema-input" className="block text-sm font-medium text-slate-200">
-              Título del Tema
+              Título del tema
             </label>
             <input
               id="tema-input"
               type="text"
               value={tema}
               onChange={(e) => setTema(e.target.value)}
-              placeholder="Ej: Estequiometría y Reactivo Limitante, Cinemática MRUV, Ósmosis y Transporte Celular"
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
-              disabled={isGenerating}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <label htmlFor="apunte-textarea" className="block text-sm font-medium text-slate-200">
-                Bibliografía / Apunte del Capítulo
-              </label>
-              <span className="font-mono text-xs tabular-nums text-slate-400">
-                {apunte.trim().length} caracteres
-              </span>
-            </div>
-            <textarea
-              id="apunte-textarea"
-              value={apunte}
-              onChange={(e) => setApunte(e.target.value)}
-              rows={9}
-              placeholder="Pegá aquí el contenido de tu libro, guía de estudio o apuntes de clase (leyes, definiciones, fórmulas, reacciones o mecanismos). La misión usará estrictamente este material."
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-4 py-3 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+              placeholder="Ej: Estequiometría y reactivo limitante, Cinemática MRUV u Ósmosis celular"
+              className="w-full rounded-lg bg-[#060a10] border border-[#1d2b3a] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               disabled={isGenerating}
             />
           </div>
@@ -271,17 +315,17 @@ export function MissionView({
             <button
               type="submit"
               disabled={isGenerating}
-              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:bg-[#15202e] disabled:text-slate-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
               {isGenerating ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Generando Capítulo...</span>
+                  <span>Consultando fuentes y generando capítulo...</span>
                 </>
               ) : (
                 <>
                   <FlaskConical className="h-4 w-4" />
-                  <span>Generar Capítulo</span>
+                  <span>Generar capítulo</span>
                 </>
               )}
             </button>
@@ -315,10 +359,10 @@ export function MissionView({
               <button
                 type="button"
                 onClick={() => setConfirmResetMission(true)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0d141d] hover:bg-[#141f2c] text-slate-300 border border-[#1d2b3a] transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Cambiar Apunte</span>
+                <span>Cambiar tema</span>
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -332,7 +376,7 @@ export function MissionView({
                 <button
                   type="button"
                   onClick={() => setConfirmResetMission(false)}
-                  className="px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors whitespace-nowrap"
+                  className="px-3 py-2 rounded-lg text-xs font-medium bg-[#15202e] hover:bg-[#1e2d40] text-slate-200 transition-colors whitespace-nowrap"
                 >
                   Cancelar
                 </button>
@@ -342,54 +386,222 @@ export function MissionView({
         )}
       </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        <article className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-3">
-          <h3 className="font-display text-base font-semibold text-slate-100">
-            Briefing Técnico
-          </h3>
-          <div className="text-sm leading-relaxed text-slate-300 whitespace-pre-line">
-            {mission.briefingTecnico}
-          </div>
-        </article>
+      <section
+        aria-label="Cuaderno de laboratorio"
+        className="lab-plate rounded-lg overflow-hidden"
+      >
+        <div
+          aria-hidden="true"
+          className={`h-[2px] w-full bg-gradient-to-r ${BRANCH_ACCENT_GRADIENT[mission.rama]}`}
+        />
 
-        <article className="bg-slate-900 border border-cyan-900/60 rounded-xl p-6 space-y-3">
-          <h3 className="font-display text-base font-semibold text-cyan-300">
-            Escenario del Problema
-          </h3>
-          <div className="text-sm leading-relaxed text-slate-100 whitespace-pre-line">
-            {mission.escenarioProblema}
-          </div>
-        </article>
-      </div>
+        <div className="bg-[#070c12] border-b border-[#172433] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Páginas del capítulo"
+            className="inline-flex items-center gap-1 p-1 bg-[#0d141d] border border-[#1d2b3a] rounded-lg"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={bookPage === 0}
+              onClick={() => setBookPage(0)}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                bookPage === 0
+                  ? 'bg-teal-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-slate-100'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span>1. Guía del tema</span>
+            </button>
 
-      <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 sm:p-8 space-y-5">
-        <form onSubmit={handleExecuteSolution} className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="pizarra-textarea" className="text-base font-display font-semibold text-slate-100">
-              Pizarra de Resolución
-            </label>
-            <span className="text-xs text-slate-400">
-              Detallá planteo, ecuaciones, unidades y resultado final
+            <button
+              type="button"
+              role="tab"
+              aria-selected={bookPage === 1}
+              onClick={() => setBookPage(1)}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                bookPage === 1
+                  ? 'bg-teal-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-slate-100'
+              }`}
+            >
+              <TestTube2 className="h-3.5 w-3.5 shrink-0" />
+              <span>2. Escenario del problema</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBookPage(0)}
+              disabled={bookPage === 0}
+              aria-label="Página anterior"
+              className="p-2 rounded-lg border border-[#1d2b3a] bg-[#0d141d] text-slate-200 hover:bg-[#141f2c] disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+
+            <span className="font-mono text-xs tabular-nums text-slate-400 px-1 whitespace-nowrap">
+              Folio {bookPage + 1} / 2
             </span>
+
+            <button
+              type="button"
+              onClick={() => setBookPage(1)}
+              disabled={bookPage === 1}
+              aria-label="Página siguiente"
+              className="p-2 rounded-lg border border-[#1d2b3a] bg-[#0d141d] text-slate-200 hover:bg-[#141f2c] disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="relative p-6 sm:p-8 overflow-hidden">
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute right-6 top-6 opacity-[0.06] ${BRANCH_TEXT_CLASS[mission.rama]}`}
+          >
+            <DisciplineMotif rama={mission.rama} className="w-36 h-36" />
           </div>
 
-          <textarea
-            id="pizarra-textarea"
-            value={intentoUsuario}
-            onChange={(e) =>
+          <AnimatePresence mode="wait">
+            {bookPage === 0 ? (
+              <motion.div
+                key="book-page-guide"
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 12 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="relative z-10 divide-y divide-[#172433] space-y-6"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-6">
+                  <div className="sm:col-span-4 space-y-1">
+                    <span className="font-mono text-xs tabular-nums text-teal-400/80">01</span>
+                    <h3 className="font-display text-base font-semibold text-teal-300">
+                      Tecnicismo
+                    </h3>
+                  </div>
+                  <p className="sm:col-span-8 text-sm sm:text-[15px] leading-relaxed text-slate-200 whitespace-pre-line">
+                    {mission.guiaBriefing.tecnicismo}
+                  </p>
+                </div>
+
+                <div className="pt-6 grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-6">
+                  <div className="sm:col-span-4 space-y-1">
+                    <span className="font-mono text-xs tabular-nums text-emerald-400/80">02</span>
+                    <h3 className="font-display text-base font-semibold text-emerald-300">
+                      Naturalidad y cotidianidad
+                    </h3>
+                  </div>
+                  <p className="sm:col-span-8 text-sm sm:text-[15px] leading-relaxed text-slate-200 whitespace-pre-line">
+                    {mission.guiaBriefing.naturalidad}
+                  </p>
+                </div>
+
+                <div className="pt-6 grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-6">
+                  <div className="sm:col-span-4 space-y-1">
+                    <span className="font-mono text-xs tabular-nums text-amber-400/80">03</span>
+                    <h3 className="font-display text-base font-semibold text-amber-300">
+                      Ejemplos de usos en la vida real
+                    </h3>
+                  </div>
+                  <p className="sm:col-span-8 text-sm sm:text-[15px] leading-relaxed text-slate-200 whitespace-pre-line">
+                    {mission.guiaBriefing.ejemplosVidaReal}
+                  </p>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="book-page-scenario"
+                initial={{ opacity: 0, x: 12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -12 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="relative z-10 space-y-4"
+              >
+                <div className="flex items-center gap-2">
+                  <TestTube2 className="h-4 w-4 text-teal-400 shrink-0" />
+                  <h3 className="font-display text-lg font-semibold text-teal-300">
+                    Escenario del problema
+                  </h3>
+                </div>
+                <p className="text-sm sm:text-base leading-relaxed text-slate-100 whitespace-pre-line max-w-3xl">
+                  {mission.escenarioProblema}
+                </p>
+                <p className="pt-4 border-t border-[#172433] text-xs text-slate-400">
+                  Usá la pizarra de resolución debajo para plantear tus ecuaciones, unidades y resultado final.
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div className="bg-[#070c12] border-t border-[#172433] px-4 sm:px-6 py-3 lab-ruler-ticks flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <button
+              type="button"
+              onClick={() => setBookPage(0)}
+              className={`px-2 py-1 rounded transition-colors ${
+                bookPage === 0 ? 'text-teal-300 font-medium' : 'hover:text-slate-200'
+              }`}
+            >
+              Folio 1 · Guía
+            </button>
+            <span aria-hidden="true">/</span>
+            <button
+              type="button"
+              onClick={() => setBookPage(1)}
+              className={`px-2 py-1 rounded transition-colors ${
+                bookPage === 1 ? 'text-teal-300 font-medium' : 'hover:text-slate-200'
+              }`}
+            >
+              Folio 2 · Escenario
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setBookPage(bookPage === 0 ? 1 : 0)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-400 hover:text-teal-300 transition-colors whitespace-nowrap"
+          >
+            {bookPage === 0 ? (
+              <>
+                <span>Ir al escenario del problema</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Volver a la guía del tema</span>
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      <section className="lab-plate rounded-lg p-6 sm:p-8 space-y-5 overflow-hidden">
+        <PlateCorners />
+        <form onSubmit={handleExecuteSolution} className="space-y-5">
+          <InteractiveExerciseBoard
+            ejercicio={mission.ejercicioInteractivo}
+            respuesta={activeSession.respuestaInteractiva}
+            intentoUsuario={intentoUsuario}
+            disabled={isEvaluating || completedChapter}
+            onChangeRespuesta={(nextRespuesta) =>
               onSessionChange({
                 ...activeSession,
-                intentoUsuario: e.target.value,
+                respuestaInteractiva: nextRespuesta,
               })
             }
-            rows={8}
-            disabled={isEvaluating || completedChapter}
-            placeholder="Ejemplo:
-1) Identifico los datos relevantes y descarto el distractor...
-2) Planteo la ecuación o reacción balanceada...
-3) Despeje y cálculo numérico con unidades...
-Resultado final: ..."
-            className="w-full rounded-lg bg-slate-950 border border-slate-800 px-4 py-3.5 font-mono text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 disabled:opacity-75"
+            onChangeIntentoUsuario={(nextIntento) =>
+              onSessionChange({
+                ...activeSession,
+                intentoUsuario: nextIntento,
+              })
+            }
           />
 
           {errorMessage && (
@@ -407,17 +619,17 @@ Resultado final: ..."
               <button
                 type="submit"
                 disabled={isEvaluating}
-                className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:bg-[#15202e] disabled:text-slate-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
               >
                 {isEvaluating ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Evaluando Razonamiento...</span>
+                    <span>Evaluando ensayo...</span>
                   </>
                 ) : (
                   <>
-                    <Send className="h-4 w-4" />
-                    <span>Ejecutar Solución</span>
+                    <Beaker className="h-4 w-4" />
+                    <span>Ejecutar solución</span>
                   </>
                 )}
               </button>
@@ -428,20 +640,20 @@ Resultado final: ..."
         {lastFeedback && !lastFeedback.esCorrecto && (
           <div
             role="status"
-            className="rounded-xl bg-amber-950/25 border border-amber-700/60 p-6 space-y-4"
+            className="pt-5 border-t border-amber-700/45 space-y-4"
           >
             <div className="flex items-center gap-2.5 text-amber-300 font-semibold text-sm">
               <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0" />
-              <span>Desviación Detectada — Revisá tu Razonamiento</span>
+              <span>Desviación detectada: revisá tu razonamiento</span>
             </div>
             <p className="text-sm leading-relaxed text-slate-200 whitespace-pre-line">
               {lastFeedback.narrativaResultado}
             </p>
             {lastFeedback.pistaSocratica && (
-              <div className="pt-4 border-t border-amber-800/40 space-y-1.5">
+              <div className="pt-4 border-t border-amber-800/35 space-y-1.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
                   <HelpCircle className="h-4 w-4 shrink-0" />
-                  <span>Guía Socrática</span>
+                  <span>Guía socrática</span>
                 </div>
                 <p className="text-sm leading-relaxed text-amber-100/90">
                   {lastFeedback.pistaSocratica}
@@ -454,11 +666,11 @@ Resultado final: ..."
         {lastFeedback && lastFeedback.esCorrecto && (
           <div
             role="status"
-            className="rounded-xl bg-emerald-950/25 border border-emerald-700/60 p-6 space-y-5"
+            className="pt-5 border-t border-emerald-700/45 space-y-5"
           >
             <div className="flex items-center gap-2.5 text-emerald-300 font-semibold text-sm">
               <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
-              <span>Intervención Exitosa — Capítulo Superado</span>
+              <span>Intervención exitosa: capítulo superado</span>
             </div>
 
             <p className="text-sm leading-relaxed text-slate-100 whitespace-pre-line">
@@ -466,34 +678,52 @@ Resultado final: ..."
             </p>
 
             {lastFeedback.nuevasFichas.length > 0 && (
-              <div className="pt-4 border-t border-emerald-800/40 space-y-3">
+              <div className="pt-4 border-t border-emerald-800/35 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
                     <BookOpenCheck className="h-4 w-4 shrink-0" />
                     <span>
-                      Nuevos Descubrimientos Registrados en Bitácora ({lastFeedback.nuevasFichas.length})
+                      Nuevos descubrimientos registrados en bitácora ({lastFeedback.nuevasFichas.length})
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={onOpenBitacora}
-                    className="text-xs font-medium text-cyan-400 hover:text-cyan-300 underline-offset-4 hover:underline whitespace-nowrap"
+                    className="text-xs font-medium text-teal-400 hover:text-teal-300 underline-offset-4 hover:underline whitespace-nowrap"
                   >
-                    Ver Bitácora
+                    Ver bitácora
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {lastFeedback.nuevasFichas.map((ficha) => (
-                    <div
-                      key={ficha.id}
-                      className="rounded-lg bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5"
-                    >
-                      <p className="text-xs text-slate-400">{ficha.tipo}</p>
-                      <p className="text-sm font-semibold text-slate-100">{ficha.nombre}</p>
-                      <p className="font-mono text-xs text-cyan-300 break-words">{ficha.expresion}</p>
-                    </div>
-                  ))}
+                  {lastFeedback.nuevasFichas.map((ficha) => {
+                    const symbol = extractSpecimenSymbol(ficha.expresion, ficha.nombre, ficha.tipo);
+                    return (
+                      <div
+                        key={ficha.id}
+                        className="relative rounded-md bg-[#060a10] border border-[#1b2938] overflow-hidden p-4 space-y-2.5"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className={`absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r ${BRANCH_ACCENT_GRADIENT[ficha.rama]}`}
+                        />
+                        <div className="flex items-center gap-3">
+                          <span className="w-9 h-9 rounded bg-teal-950/50 border border-teal-500/30 flex items-center justify-center font-mono text-xs font-semibold text-teal-200 shrink-0">
+                            {symbol}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs text-slate-400">{ficha.tipo}</p>
+                            <p className="text-sm font-semibold text-slate-100 truncate">
+                              {ficha.nombre}
+                            </p>
+                          </div>
+                        </div>
+                        <p className="font-mono text-xs text-teal-300 break-words pt-2 border-t border-[#15212f]">
+                          {ficha.expresion}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -504,7 +734,7 @@ Resultado final: ..."
                 onClick={handleAdvanceChapter}
                 className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
               >
-                <span>Siguiente Capítulo</span>
+                <span>Siguiente capítulo</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
@@ -514,3 +744,4 @@ Resultado final: ..."
     </div>
   );
 }
+

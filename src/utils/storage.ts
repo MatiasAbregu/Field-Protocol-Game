@@ -10,12 +10,50 @@ import type {
 const STATE_STORAGE_KEY = 'fcq_field_protocol_state_v1';
 const SESSION_STORAGE_KEY = 'fcq_field_protocol_active_session_v1';
 
+export const CHAPTERS_PER_RANK = 3;
+
+export const RESEARCHER_RANKS = [
+  'Investigador novato',
+  'Investigador de campo',
+  'Investigador analítico',
+  'Investigador sénior',
+  'Especialista de laboratorio',
+  'Director de investigación',
+] as const;
+
+export interface RankProgress {
+  rangoActual: string;
+  siguienteRango: string | null;
+  capitulosCompletados: number;
+  faltanParaAscenso: number;
+  progresoEnTramo: number;
+}
+
+export function getRankProgress(completedChaptersCount: number): RankProgress {
+  const count = Math.max(0, Math.floor(completedChaptersCount));
+  const rankIndex = Math.min(Math.floor(count / CHAPTERS_PER_RANK), RESEARCHER_RANKS.length - 1);
+  const rangoActual = RESEARCHER_RANKS[rankIndex];
+  const isMaxRank = rankIndex === RESEARCHER_RANKS.length - 1;
+  const siguienteRango = isMaxRank ? null : RESEARCHER_RANKS[rankIndex + 1];
+  const progresoEnTramo = isMaxRank ? CHAPTERS_PER_RANK : count % CHAPTERS_PER_RANK;
+  const faltanParaAscenso = isMaxRank ? 0 : CHAPTERS_PER_RANK - progresoEnTramo;
+
+  return {
+    rangoActual,
+    siguienteRango,
+    capitulosCompletados: count,
+    faltanParaAscenso,
+    progresoEnTramo,
+  };
+}
+
 export const INITIAL_STORY_SUMMARY =
-  'Sos un perito e investigador científico asignado a una estación de campo aislada en las Sierras de Córdoba. Debés resolver crisis ambientales, técnicas y médicas usando únicamente rigor científico, materias primas y tu propio razonamiento.';
+  'Sos un investigador científico asignado a una estación de campo aislada en las Sierras de Córdoba. Debés resolver crisis ambientales, técnicas y médicas usando únicamente rigor científico, materias primas y tu propio razonamiento.';
 
 export function createInitialGameState(): GameState {
   return {
     capituloActual: 1,
+    rangoInvestigador: RESEARCHER_RANKS[0],
     resumenHistoria: INITIAL_STORY_SUMMARY,
     historialCapitulos: [],
     bitacora: [],
@@ -42,6 +80,10 @@ export function generateUuid(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+function sanitizeLegacyRoleText(text: string): string {
+  return text.replace(/\bperito\b/gi, 'investigador');
 }
 
 export function validateAndNormalizeGameState(raw: unknown): GameState {
@@ -115,9 +157,12 @@ export function validateAndNormalizeGameState(raw: unknown): GameState {
     };
   });
 
+  const { rangoActual } = getRankProgress(historialCapitulos.length);
+
   return {
     capituloActual: data.capituloActual,
-    resumenHistoria: data.resumenHistoria.trim(),
+    rangoInvestigador: rangoActual,
+    resumenHistoria: sanitizeLegacyRoleText(data.resumenHistoria.trim()),
     historialCapitulos,
     bitacora,
   };
@@ -142,14 +187,75 @@ export function saveGameState(state: GameState): void {
   }
 }
 
+export function createDefaultRespuestaInteractiva(
+  atomosPaleta: string[] = ['C', 'H', 'O', 'N'],
+): ActiveMissionSession['respuestaInteractiva'] {
+  const firstAtom = atomosPaleta[0] || 'C';
+  const secondAtom = atomosPaleta[1] || 'H';
+  return {
+    opcionSeleccionadaId: '',
+    moleculaConstruida: {
+      atomoCentral: firstAtom,
+      atomoPeriferico: secondAtom,
+      cantidadPerifericos: 2,
+      tipoEnlace: 'Covalente simple',
+      electronesValenciaCentral: 4,
+      paresEnlazantes: 2,
+      paresLibresCentral: 0,
+      paresLibresPerifericos: 0,
+      cargaNeta: 0,
+    },
+    camposFormula: {},
+    seccionesDesarrollo: {},
+  };
+}
+
 export function loadActiveMissionSession(): ActiveMissionSession | null {
   try {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveMissionSession;
-    if (!parsed || !parsed.mission || typeof parsed.mission.tituloMision !== 'string') {
+    const guia = parsed?.mission?.guiaBriefing;
+    if (
+      !parsed ||
+      !parsed.mission ||
+      typeof parsed.mission.tituloMision !== 'string' ||
+      !parsed.mission.tituloMision.trim() ||
+      !guia ||
+      typeof guia.tecnicismo !== 'string' ||
+      !guia.tecnicismo.trim() ||
+      typeof guia.naturalidad !== 'string' ||
+      !guia.naturalidad.trim() ||
+      typeof guia.ejemplosVidaReal !== 'string' ||
+      !guia.ejemplosVidaReal.trim() ||
+      typeof parsed.mission.escenarioProblema !== 'string' ||
+      !parsed.mission.escenarioProblema.trim()
+    ) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
       return null;
     }
+
+    if (!parsed.mission.ejercicioInteractivo) {
+      parsed.mission.ejercicioInteractivo = {
+        tipo: 'desarrollo_libre',
+        preguntaGuia: 'Analizá el escenario y detallá tu planteo científico completo.',
+        opciones: [],
+        atomosPaleta: [],
+        bloquesFormula: [],
+        aspectosDesarrollo: [
+          'Principio científico y variables identificadas',
+          'Desarrollo, cálculo o mecanismo',
+          'Conclusión final con unidades',
+        ],
+      };
+    }
+
+    if (!parsed.respuestaInteractiva) {
+      parsed.respuestaInteractiva = createDefaultRespuestaInteractiva(
+        parsed.mission.ejercicioInteractivo.atomosPaleta,
+      );
+    }
+
     return parsed;
   } catch {
     return null;

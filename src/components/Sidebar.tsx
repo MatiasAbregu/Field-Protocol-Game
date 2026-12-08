@@ -1,19 +1,23 @@
 import React, { useRef } from 'react';
 import {
-  BookOpen,
-  Compass,
+  Atom,
+  Award,
   Download,
-  FileJson,
+  FlaskConical,
+  TestTube2,
   Upload,
   X,
 } from 'lucide-react';
 import type { AppView } from '../types.ts';
+import { CHAPTERS_PER_RANK, type RankProgress } from '../utils/storage.ts';
+import { PlateCorners } from './SpecimenPlate.tsx';
 
 interface SidebarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   capituloActual: number;
   totalBitacora: number;
+  rankProgress: RankProgress;
   onExportJson: () => void;
   onImportJsonFile: (file: File) => void;
   importFeedback: { type: 'success' | 'error'; message: string } | null;
@@ -22,9 +26,9 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'mision', label: 'Misión Activa', icon: Compass },
-  { id: 'bitacora', label: 'Bitácora Científica', icon: BookOpen },
-  { id: 'historial', label: 'Historial y Datos JSON', icon: FileJson },
+  { id: 'mision', label: 'Misión activa', icon: FlaskConical },
+  { id: 'bitacora', label: 'Bitácora científica', icon: Atom },
+  { id: 'historial', label: 'Historial y datos JSON', icon: TestTube2 },
 ];
 
 export function Sidebar({
@@ -32,6 +36,7 @@ export function Sidebar({
   onSelectView,
   capituloActual,
   totalBitacora,
+  rankProgress,
   onExportJson,
   onImportJsonFile,
   importFeedback,
@@ -48,20 +53,29 @@ export function Sidebar({
     event.target.value = '';
   };
 
+  const progressPercentage = Math.round(
+    (rankProgress.progresoEnTramo / CHAPTERS_PER_RANK) * 100,
+  );
+
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-slate-900 border-r border-slate-800 p-5">
+    <div className="flex h-full flex-col justify-between bg-[#0d141d] border-r border-[#1d2b3a] p-5">
       <div className="space-y-6">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="font-display text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap">
-              FCQ // PROTOCOL
-            </h1>
-            <p className="mt-0.5 text-xs text-slate-400">Entrenamiento Cognitivo</p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#070b10] border border-teal-800/70 flex items-center justify-center shrink-0">
+              <FlaskConical className="h-4 w-4 text-teal-400" />
+            </div>
+            <div>
+              <h1 className="font-display text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap">
+                Field Protocol // 8
+              </h1>
+              <p className="text-xs text-slate-400">Laboratorio de campo</p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onCloseMobile}
-            className="lg:hidden rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            className="lg:hidden rounded-lg p-1.5 text-slate-400 hover:bg-[#15202e] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
             aria-label="Cerrar menú"
           >
             <X className="h-5 w-5" />
@@ -80,13 +94,13 @@ export function Sidebar({
                   onSelectView(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                   isActive
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40'
-                    : 'text-slate-300 border border-transparent hover:bg-slate-800/70 hover:text-slate-100'
+                    ? 'bg-teal-500/15 text-teal-300 border border-teal-500/45'
+                    : 'text-slate-300 border border-transparent hover:bg-[#141f2c] hover:text-slate-100'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-teal-400' : 'text-slate-400'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -94,20 +108,61 @@ export function Sidebar({
         </nav>
 
         <section
-          aria-label="Estado de campaña"
-          className="rounded-lg bg-slate-950 border border-slate-800 p-4 space-y-3"
+          aria-label="Estado del investigador"
+          className="lab-plate rounded-lg overflow-hidden p-4 space-y-4"
         >
-          <p className="text-xs font-medium text-slate-400">Estado del Perito</p>
+          <div
+            aria-hidden="true"
+            className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-teal-400/55 to-transparent"
+          />
+          <PlateCorners />
+
+          <p className="text-xs font-medium text-slate-400">Estado del investigador</p>
+
+          <div className="space-y-2 pb-3 border-b border-[#172433]">
+            <div className="flex items-center gap-2">
+              <Award className="h-4 w-4 text-teal-400 shrink-0" />
+              <span className="text-sm font-semibold text-slate-100">
+                {rankProgress.rangoActual}
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <div className="w-full h-1.5 bg-[#15202e] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-teal-500 transition-all duration-200"
+                  style={{ width: `${progressPercentage}%` }}
+                />
+              </div>
+              <div className="h-1.5 w-full lab-ruler-ticks opacity-65" aria-hidden="true" />
+            </div>
+
+            <p className="text-xs text-slate-400 leading-snug">
+              {rankProgress.siguienteRango ? (
+                <>
+                  Falta{rankProgress.faltanParaAscenso === 1 ? '' : 'n'}{' '}
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {rankProgress.faltanParaAscenso}
+                  </span>{' '}
+                  capítulo{rankProgress.faltanParaAscenso === 1 ? '' : 's'} para{' '}
+                  <span className="text-slate-300">{rankProgress.siguienteRango}</span>
+                </>
+              ) : (
+                'Rango máximo de investigación alcanzado'
+              )}
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <p className="text-xs text-slate-400">Capítulo Actual</p>
+              <p className="text-xs text-slate-400">Capítulo actual</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-50">
                 {String(capituloActual).padStart(2, '0')}
               </p>
             </div>
             <div>
               <p className="text-xs text-slate-400">Bitácora</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-cyan-400">
+              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-teal-400">
                 {totalBitacora}
               </p>
             </div>
@@ -115,23 +170,23 @@ export function Sidebar({
         </section>
       </div>
 
-      <div className="space-y-3 pt-6 border-t border-slate-800">
-        <p className="text-xs font-medium text-slate-400">Archivo de Partida Local</p>
+      <div className="space-y-3 pt-6 border-t border-[#1d2b3a]">
+        <p className="text-xs font-medium text-slate-400">Archivo de partida local</p>
 
         <div className="grid grid-cols-1 gap-2.5">
           <button
             type="button"
             onClick={onExportJson}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#131e2b] hover:bg-[#1a293a] text-slate-100 border border-[#24364a] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
           >
-            <Download className="h-4 w-4 text-cyan-400 shrink-0" />
+            <Download className="h-4 w-4 text-teal-400 shrink-0" />
             <span>Exportar JSON</span>
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#070b10] hover:bg-[#131e2b] text-slate-200 border border-[#1d2b3a] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
           >
             <Upload className="h-4 w-4 text-slate-400 shrink-0" />
             <span>Importar JSON</span>
@@ -171,7 +226,7 @@ export function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#070b10]/85 backdrop-blur-xs"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

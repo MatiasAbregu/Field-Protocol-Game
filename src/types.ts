@@ -22,20 +22,78 @@ export interface FichaBitacora {
 
 export interface GameState {
   capituloActual: number;
+  rangoInvestigador: string;
   resumenHistoria: string;
   historialCapitulos: HistorialCapitulo[];
   bitacora: FichaBitacora[];
+}
+
+export interface GuiaBriefing {
+  tecnicismo: string;
+  naturalidad: string;
+  ejemplosVidaReal: string;
+}
+
+export type TipoEjercicio =
+  | 'opcion_multiple'
+  | 'constructor_molecular'
+  | 'armado_formula'
+  | 'desarrollo_libre';
+
+export interface OpcionMultipleItem {
+  id: string;
+  texto: string;
+}
+
+export interface BloqueFormulaItem {
+  id: string;
+  etiqueta: string;
+  unidadSugerida: string;
+  fichasDisponibles: string[];
+}
+
+export interface EjercicioInteractivo {
+  tipo: TipoEjercicio;
+  preguntaGuia: string;
+  opciones: OpcionMultipleItem[];
+  atomosPaleta: string[];
+  bloquesFormula: BloqueFormulaItem[];
+  aspectosDesarrollo: string[];
+}
+
+export interface MolecularBuilderState {
+  atomoCentral: string;
+  atomoPeriferico: string;
+  cantidadPerifericos: number;
+  tipoEnlace:
+    | 'Covalente simple'
+    | 'Covalente doble'
+    | 'Covalente triple'
+    | 'Covalente dativo (coordinado)'
+    | 'Iónico';
+  electronesValenciaCentral: number;
+  paresEnlazantes: number;
+  paresLibresCentral: number;
+  paresLibresPerifericos: number;
+  cargaNeta: number;
+}
+
+export interface RespuestaInteractiva {
+  opcionSeleccionadaId: string;
+  moleculaConstruida: MolecularBuilderState;
+  camposFormula: Record<string, string>;
+  seccionesDesarrollo: Record<string, string>;
 }
 
 export interface GeneratedMission {
   capitulo: number;
   rama: RamaCientifica;
   tema: string;
-  apunte: string;
   tituloMision: string;
-  briefingTecnico: string;
+  guiaBriefing: GuiaBriefing;
   escenarioProblema: string;
   solucionReferencia: string;
+  ejercicioInteractivo: EjercicioInteractivo;
 }
 
 export interface EvaluationAttemptFeedback {
@@ -49,8 +107,10 @@ export interface EvaluationAttemptFeedback {
 export interface ActiveMissionSession {
   mission: GeneratedMission;
   intentoUsuario: string;
+  respuestaInteractiva: RespuestaInteractiva;
   lastFeedback: EvaluationAttemptFeedback | null;
   completedChapter: boolean;
 }
 
 export type AppView = 'mision' | 'bitacora' | 'historial';
+
