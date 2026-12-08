@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, Menu, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
@@ -106,19 +106,26 @@ function waitForHealth(url, timeoutMs = 15000) {
 }
 
 async function startEmbeddedBackend() {
+  const appRoot = path.resolve(__dirname, '..');
   const envPath = ensureUserEnvFile();
   loadEnvFileIntoProcess(envPath);
-  loadEnvFileIntoProcess(path.join(app.getAppPath(), '.env'));
+  loadEnvFileIntoProcess(path.join(appRoot, '.env'));
 
   const port = await getAvailablePort(PREFERRED_LOCAL_PORT);
-  const appRoot = app.getAppPath();
   const distDir = path.join(appRoot, 'dist');
   const serverModulePath = path.join(appRoot, 'dist-server', 'server.mjs');
+
+  if (!fs.existsSync(serverModulePath) || !fs.existsSync(path.join(distDir, 'index.html'))) {
+    throw new Error(
+      'Faltan los archivos compilados (dist/ y dist-server/server.mjs). Ejecutá "npm run desktop:prepare" antes de abrir Electron.'
+    );
+  }
 
   process.env.NODE_ENV = 'production';
   process.env.HOST = '127.0.0.1';
   process.env.PORT = String(port);
   process.env.FP_DIST_DIR = distDir;
+  process.env.FP_DESKTOP = '1';
 
   await import(pathToFileURL(serverModulePath).href);
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -320,11 +327,18 @@ if (!singleInstanceLock) {
       }
     });
 
-    await createWindow();
+    try {
+      await createWindow();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      dialog.showErrorBox('Error al iniciar Field Protocol // 8', msg);
+      app.quit();
+      return;
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow();
+        createWindow().catch(() => {});
       }
     });
   });

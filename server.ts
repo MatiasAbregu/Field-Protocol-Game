@@ -43,7 +43,9 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
     return {
       status: 500,
       message:
-        'Falta configurar GEMINI_API_KEY en el panel Settings > Secrets para generar y evaluar misiones científicas.',
+        process.env.FP_DESKTOP === '1'
+          ? 'Falta configurar GEMINI_API_KEY. Abrí Archivo > Abrir carpeta de configuración (.env) en la ventana, pegá tu clave y reiniciá la app.'
+          : 'Falta configurar GEMINI_API_KEY en el panel Settings > Secrets para generar y evaluar misiones científicas.',
     };
   }
 
@@ -55,7 +57,9 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
     return {
       status: 403,
       message:
-        'La clave GEMINI_API_KEY no es válida o no tiene permisos. Verificala en el panel Settings > Secrets.',
+        process.env.FP_DESKTOP === '1'
+          ? 'La clave GEMINI_API_KEY configurada en .env no es válida o no tiene permisos.'
+          : 'La clave GEMINI_API_KEY no es válida o no tiene permisos. Verificala en el panel Settings > Secrets.',
     };
   }
 
