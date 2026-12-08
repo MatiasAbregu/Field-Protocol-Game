@@ -1,0 +1,6 @@
+{
+  "name": "FCQ Field Protocol",
+  "description": "RPG de entrenamiento científico en Física, Química y Biología con evaluador socrático y bitácora desbloqueable.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
