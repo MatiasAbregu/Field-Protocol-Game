@@ -23,6 +23,8 @@ import {
   createDefaultRespuestaInteractiva,
   createInitialGameState,
   exportGameStateToFile,
+  getChapterXpReward,
+  getExerciseXpReward,
   getRankProgress,
   getTodayIsoDate,
   loadActiveMissionSession,
@@ -47,6 +49,10 @@ export default function App() {
   const [tutorPlan, setTutorPlan] = useState<TutorPlan | null>(() => loadTutorPlan());
   const [activeView, setActiveView] = useState<AppView>('mision');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [lastChapterXpEarned, setLastChapterXpEarned] = useState<{
+    amount: number;
+    rama: RamaCientifica;
+  } | null>(null);
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -132,6 +138,10 @@ export default function App() {
     resumenUltimoCapitulo: string;
     nuevasFichas: FichaBitacora[];
   }) => {
+    const currentCount = gameState.ejerciciosPorDisciplina?.[rama] ?? 0;
+    const earnedXp = getChapterXpReward(currentCount);
+    setLastChapterXpEarned({ amount: earnedXp, rama });
+
     setGameState((prev) => {
       const updatedHistory = [
         ...prev.historialCapitulos,
@@ -146,26 +156,47 @@ export default function App() {
         updatedHistory.length,
         prev.entrenamientosCompletados,
       );
+      const prevBranchCount = prev.ejerciciosPorDisciplina?.[rama] ?? 0;
+      const xpToAdd = getChapterXpReward(prevBranchCount);
       return {
         ...prev,
         capituloActual: prev.capituloActual + 1,
         rangoInvestigador: rangoActual,
         resumenHistoria: nuevoResumenHistoria,
         ultimoCapituloResumen: resumenUltimoCapitulo,
+        xpDisciplinas: {
+          ...prev.xpDisciplinas,
+          [rama]: (prev.xpDisciplinas?.[rama] ?? 0) + xpToAdd,
+        },
+        ejerciciosPorDisciplina: {
+          ...prev.ejerciciosPorDisciplina,
+          [rama]: prevBranchCount + 1,
+        },
         historialCapitulos: updatedHistory,
         bitacora: [...prev.bitacora, ...nuevasFichas],
       };
     });
   };
 
-  const handleTrainingCompleted = () => {
+  const handleTrainingCompleted = (rama: RamaCientifica, grantsRewards = true) => {
+    if (!grantsRewards) return;
     setGameState((prev) => {
       const nextTrainings = prev.entrenamientosCompletados + 1;
       const { rangoActual } = getRankProgress(prev.historialCapitulos.length, nextTrainings);
+      const prevBranchCount = prev.ejerciciosPorDisciplina?.[rama] ?? 0;
+      const xpToAdd = getExerciseXpReward(prevBranchCount);
       return {
         ...prev,
         entrenamientosCompletados: nextTrainings,
         rangoInvestigador: rangoActual,
+        xpDisciplinas: {
+          ...prev.xpDisciplinas,
+          [rama]: (prev.xpDisciplinas?.[rama] ?? 0) + xpToAdd,
+        },
+        ejerciciosPorDisciplina: {
+          ...prev.ejerciciosPorDisciplina,
+          [rama]: prevBranchCount + 1,
+        },
       };
     });
   };
@@ -257,6 +288,7 @@ export default function App() {
   };
 
   const handleStartSuggestedChapter = (mission: GeneratedMission) => {
+    setLastChapterXpEarned(null);
     setActiveSession({
       mission,
       intentoUsuario: '',
@@ -273,6 +305,7 @@ export default function App() {
     setGameState(createInitialGameState());
     setActiveSession(null);
     setActiveTraining(null);
+    setLastChapterXpEarned(null);
     setTutorPlan(null);
     setActiveView('mision');
     setImportFeedback({
@@ -310,6 +343,7 @@ export default function App() {
           capituloActual={gameState.capituloActual}
           totalBitacora={gameState.bitacora.length}
           rankProgress={rankProgress}
+          xpDisciplinas={gameState.xpDisciplinas}
           onExportJson={handleExportJson}
           onImportJsonFile={handleImportJsonFile}
           importFeedback={importFeedback}
@@ -336,7 +370,13 @@ export default function App() {
                     ultimoCapituloResumen={gameState.ultimoCapituloResumen}
                     ultimoCapituloInfo={ultimoCapituloInfo}
                     activeSession={activeSession}
-                    onSessionChange={setActiveSession}
+                    lastChapterXpEarned={lastChapterXpEarned}
+                    onSessionChange={(nextSession) => {
+                      if (!nextSession) {
+                        setLastChapterXpEarned(null);
+                      }
+                      setActiveSession(nextSession);
+                    }}
                     onChapterCompleted={handleChapterCompleted}
                     onUpdateActiveChapterBranch={handleUpdateActiveChapterBranch}
                     onOpenBitacora={() => setActiveView('bitacora')}
@@ -349,6 +389,7 @@ export default function App() {
                     historialCapitulos={gameState.historialCapitulos}
                     resumenHistoria={gameState.resumenHistoria}
                     entrenamientosCompletados={gameState.entrenamientosCompletados}
+                    ejerciciosPorDisciplina={gameState.ejerciciosPorDisciplina}
                     activeTraining={activeTraining}
                     onTrainingChange={setActiveTraining}
                     onTrainingCompleted={handleTrainingCompleted}

@@ -16,10 +16,12 @@ import {
   FlaskConical,
   HelpCircle,
   History,
+  Lightbulb,
   Loader2,
   RotateCcw,
   Search,
   Sigma,
+  Sparkles,
   Target,
   TestTube2,
 } from 'lucide-react';
@@ -31,8 +33,13 @@ import type {
   RamaCientifica,
   TrainingSourceKind,
 } from '../types.ts';
-import { evaluateMissionAttempt, generateMissionChapter } from '../services/api.ts';
-import { createDefaultRespuestaInteractiva } from '../utils/storage.ts';
+import {
+  evaluateMissionAttempt,
+  fetchMissionStarterHint,
+  generateBasicTrainingExercise,
+  generateMissionChapter,
+} from '../services/api.ts';
+import { createDefaultRespuestaInteractiva, getExerciseXpReward } from '../utils/storage.ts';
 import { InteractiveExerciseBoard, buildInteractiveSummary } from './InteractiveExerciseBoard.tsx';
 import { DisciplineMotif, PlateCorners, extractSpecimenSymbol } from './SpecimenPlate.tsx';
 
@@ -41,9 +48,10 @@ interface EntrenamientoViewProps {
   historialCapitulos: HistorialCapitulo[];
   resumenHistoria: string;
   entrenamientosCompletados: number;
+  ejerciciosPorDisciplina: Record<RamaCientifica, number>;
   activeTraining: ActiveTrainingSession | null;
   onTrainingChange: (session: ActiveTrainingSession | null) => void;
-  onTrainingCompleted: () => void;
+  onTrainingCompleted: (rama: RamaCientifica, grantsRewards: boolean) => void;
   onGoToMission: () => void;
 }
 
@@ -68,17 +76,163 @@ const BRANCH_ICON: Record<RamaCientifica, React.ComponentType<{ className?: stri
   Matemáticas: Sigma,
 };
 
+interface BasicFundamentalTopic {
+  id: string;
+  titulo: string;
+  descripcion: string;
+  tipBase: string;
+}
+
+const BASIC_FUNDAMENTALS_CATALOG: Record<RamaCientifica, BasicFundamentalTopic[]> = {
+  Matemáticas: [
+    {
+      id: 'potencias',
+      titulo: 'Potencias y propiedades de exponentes',
+      descripcion: 'Multiplicación y división de igual base, exponente cero, negativos y fraccionarios.',
+      tipBase: 'Al multiplicar igual base sumás exponentes; un exponente negativo invierte la base.',
+    },
+    {
+      id: 'raices',
+      titulo: 'Raíces y simplificación de radicales',
+      descripcion: 'Raíces cuadradas y cúbicas, factores primos y equivalencia con potencias fraccionarias.',
+      tipBase: 'Reescribí la raíz como exponente fraccionario (ⁿ√a = a^(1/n)) para operar con fluidez.',
+    },
+    {
+      id: 'logaritmos',
+      titulo: 'Logaritmos y escalas exponenciales',
+      descripcion: 'Definición de logaritmo, propiedades de producto/cociente/potencia y despeje.',
+      tipBase: 'Preguntate siempre: ¿a qué exponente elevo la base para obtener el argumento?',
+    },
+    {
+      id: 'proporciones',
+      titulo: 'Proporciones, porcentajes y regla de tres',
+      descripcion: 'Proporcionalidad directa e inversa, rendimientos porcentuales y mezclas.',
+      tipBase: 'Comprobá primero si al aumentar una magnitud la otra sube (directa) o baja (inversa).',
+    },
+    {
+      id: 'despejes',
+      titulo: 'Despeje de variables en ecuaciones',
+      descripcion: 'Aislamiento ordenado de incógnitas en fórmulas lineales, racionales y cuadráticas.',
+      tipBase: 'Desarmá operaciones de afuera hacia adentro cuidando los signos al pasar de miembro.',
+    },
+  ],
+  Física: [
+    {
+      id: 'conversiones',
+      titulo: 'Conversión de unidades del Sistema Internacional',
+      descripcion: 'Pasaje entre prefijos SI, volúmenes (L, mL, m³), presión y rapidez (km/h ↔ m/s).',
+      tipBase: 'Multiplicá por factores equivalentes a 1 (ej. 1000 m / 1 km) para tachar la unidad vieja.',
+    },
+    {
+      id: 'analisis_unidades',
+      titulo: 'Cálculo y análisis dimensional de unidades',
+      descripcion: 'Descomposición de N, J, W y Pa en kg, m y s, y chequeo de coherencia física.',
+      tipBase: 'Solo podés sumar términos con la misma dimensión; expresá todo en kg, m y s para verificar.',
+    },
+    {
+      id: 'notacion_cientifica',
+      titulo: 'Notación científica y cifras significativas',
+      descripcion: 'Manejo de órdenes de magnitud grandes o microscópicos y operaciones en base 10.',
+      tipBase: 'Correr la coma a la izquierda suma al exponente de 10; correrla a la derecha lo resta.',
+    },
+    {
+      id: 'vectores_trigo',
+      titulo: 'Trigonometría básica y componentes vectoriales',
+      descripcion: 'Descomposición en ejes X/Y con seno, coseno y magnitud mediante Pitágoras.',
+      tipBase: 'El cateto pegado al ángulo usa coseno y el opuesto usa seno; verificá el signo del cuadrante.',
+    },
+    {
+      id: 'mru_elemental',
+      titulo: 'Cinemática elemental (MRU)',
+      descripcion: 'Cálculo ágil de distancia, velocidad media y tiempo en unidades consistentes.',
+      tipBase: 'Unificá primero tiempo y longitud antes de sustituir en d = v · t.',
+    },
+  ],
+  Química: [
+    {
+      id: 'masa_molar',
+      titulo: 'Fórmulas químicas y masa molar',
+      descripcion: 'Conteo de átomos en fórmulas con paréntesis y suma de masas atómicas (g/mol).',
+      tipBase: 'Multiplicá el subíndice de cada elemento por la masa atómica y sumá todo paso a paso.',
+    },
+    {
+      id: 'moles_avogadro',
+      titulo: 'Moles, masa y número de partículas',
+      descripcion: 'Conversiones entre gramos, moles (n = m/M) y moléculas usando la constante de Avogadro.',
+      tipBase: 'El mol es el puente obligado entre la masa de balanza (g) y el conteo de moléculas.',
+    },
+    {
+      id: 'diluciones',
+      titulo: 'Concentración molar y diluciones',
+      descripcion: 'Cálculo de molaridad (mol/L), % m/v y ecuación de dilución C₁·V₁ = C₂·V₂.',
+      tipBase: 'Al agregar solvente los moles de soluto se conservan: igualá C₁·V₁ y C₂·V₂ en igual unidad.',
+    },
+    {
+      id: 'balanceo',
+      titulo: 'Balanceo elemental de ecuaciones',
+      descripcion: 'Conservación de masa ajustando coeficientes estequiométricos sin tocar subíndices.',
+      tipBase: 'Ajustá primero metales y no metales distintos de H y O; dejá oxígeno e hidrógeno para el final.',
+    },
+    {
+      id: 'ph_basico',
+      titulo: 'Escala básica de pH y acidez',
+      descripcion: 'Relación entre [H⁺], pH, pOH y carácter ácido, neutro o básico a 25 °C.',
+      tipBase: 'Recordá pH + pOH = 14 y que cada punto menos de pH multiplica por 10 la acidez.',
+    },
+  ],
+  Biología: [
+    {
+      id: 'escalas_celulares',
+      titulo: 'Escalas microscópicas (mm, µm y nm)',
+      descripcion: 'Conversión de tamaños celulares, bacterianos y virales e interpretación de aumentos.',
+      tipBase: 'Cada salto de mm → µm → nm multiplica por 1000 (10³).',
+    },
+    {
+      id: 'organelas',
+      titulo: 'Organelas celulares y funciones',
+      descripcion: 'Identificación de mitocondrias, cloroplastos, ribosomas, Golgi, lisosomas y membrana.',
+      tipBase: 'Conectá cada estructura con su flujo de materia o energía dentro de la célula.',
+    },
+    {
+      id: 'osmosis_basica',
+      titulo: 'Ósmosis y medios de tonicidad',
+      descripcion: 'Comportamiento de células animales y vegetales en soluciones hipo, iso e hipertónicas.',
+      tipBase: 'El agua fluye hacia el compartimento con mayor concentración de solutos no permeables.',
+    },
+    {
+      id: 'metabolismo_base',
+      titulo: 'Fotosíntesis y respiración celular básica',
+      descripcion: 'Balance conceptual de glucosa, O₂, CO₂, agua y rendimiento energético en ATP.',
+      tipBase: 'La fotosíntesis almacena energía en enlaces de glucosa; la respiración la libera en ATP.',
+    },
+    {
+      id: 'genetica_dogma',
+      titulo: 'Complementariedad ADN/ARN y cruces simples',
+      descripcion: 'Emparejamiento de bases nitrogenadas (A-T/U, G-C) y cuadros de Punnett sencillos.',
+      tipBase: 'Al pasar de ADN a ARNm cambiá siempre T por U frente a cada adenina (A).',
+    },
+  ],
+};
+
 export function EntrenamientoView({
   bitacora,
   historialCapitulos,
   resumenHistoria,
   entrenamientosCompletados,
+  ejerciciosPorDisciplina,
   activeTraining,
   onTrainingChange,
   onTrainingCompleted,
   onGoToMission,
 }: EntrenamientoViewProps) {
-  const [sourceMode, setSourceMode] = useState<TrainingSourceKind>('ficha');
+  const [sourceMode, setSourceMode] = useState<TrainingSourceKind>('basicos');
+  const [basicBranch, setBasicBranch] = useState<RamaCientifica>('Matemáticas');
+  const [activeBasicTopic, setActiveBasicTopic] = useState<{
+    rama: RamaCientifica;
+    topic: BasicFundamentalTopic;
+  } | null>(null);
+  const [basicHistoryTitles, setBasicHistoryTitles] = useState<Record<string, string[]>>({});
+  const [basicAttemptCount, setBasicAttemptCount] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [branchFilter, setBranchFilter] = useState<'Todas' | RamaCientifica>('Todas');
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
@@ -87,6 +241,9 @@ export function EntrenamientoView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [expandedFichaIds, setExpandedFichaIds] = useState<Record<string, boolean>>({});
+  const [showStarterHelp, setShowStarterHelp] = useState(false);
+  const [isLoadingHint, setIsLoadingHint] = useState(false);
+  const [lastEarnedXp, setLastEarnedXp] = useState<{ amount: number; rama: RamaCientifica } | null>(null);
 
   const filteredFichas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -124,6 +281,9 @@ export function EntrenamientoView({
       });
       setBookPage(1);
       setConfirmExit(false);
+      setShowStarterHelp(false);
+      setLastEarnedXp(null);
+      setActiveBasicTopic(null);
       onTrainingChange({
         sourceKind: 'ficha',
         sourceLabel: ficha.nombre,
@@ -161,6 +321,9 @@ export function EntrenamientoView({
       });
       setBookPage(1);
       setConfirmExit(false);
+      setShowStarterHelp(false);
+      setLastEarnedXp(null);
+      setActiveBasicTopic(null);
       onTrainingChange({
         sourceKind: 'capitulo',
         sourceLabel: `Cap. ${String(cap.capitulo).padStart(2, '0')} · ${cap.tema}`,
@@ -180,6 +343,90 @@ export function EntrenamientoView({
       );
     } finally {
       setGeneratingKey(null);
+    }
+  };
+
+  const handleStartBasicTopic = async (
+    targetRama: RamaCientifica,
+    topic: BasicFundamentalTopic,
+  ) => {
+    const key = `${targetRama}:${topic.id}`;
+    const prevTitles = basicHistoryTitles[key] ?? [];
+    const nextAttempt = (basicAttemptCount[key] ?? 0) + 1;
+
+    setErrorMessage(null);
+    setGeneratingKey(`basic-${key}`);
+    try {
+      const mission = await generateBasicTrainingExercise({
+        rama: targetRama,
+        subtemaTitulo: topic.titulo,
+        subtemaDescripcion: topic.descripcion,
+        intentoNumero: nextAttempt,
+        titulosPrevios: prevTitles,
+      });
+
+      setBasicAttemptCount((prev) => ({ ...prev, [key]: nextAttempt }));
+      setBasicHistoryTitles((prev) => ({
+        ...prev,
+        [key]: [...(prev[key] ?? []), `${mission.tituloMision}: ${mission.escenarioProblema.slice(0, 90)}`].slice(-15),
+      }));
+      setActiveBasicTopic({ rama: targetRama, topic });
+      setBookPage(1);
+      setConfirmExit(false);
+      setShowStarterHelp(false);
+      setLastEarnedXp(null);
+      onTrainingChange({
+        sourceKind: 'basicos',
+        sourceLabel: `${topic.titulo} · #${nextAttempt}`,
+        mission,
+        intentoUsuario: '',
+        respuestaInteractiva: createDefaultRespuestaInteractiva(
+          mission.ejercicioInteractivo.atomosPaleta,
+        ),
+        lastFeedback: null,
+        completedTraining: false,
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'No se pudo generar el ejercicio de fundamento básico.',
+      );
+    } finally {
+      setGeneratingKey(null);
+    }
+  };
+
+  const handleToggleStarterHelp = async () => {
+    if (!activeTraining) return;
+    if (showStarterHelp) {
+      setShowStarterHelp(false);
+      return;
+    }
+    if (activeTraining.mission.miniAyudaInicial) {
+      setShowStarterHelp(true);
+      return;
+    }
+    setIsLoadingHint(true);
+    setErrorMessage(null);
+    try {
+      const hint = await fetchMissionStarterHint({
+        rama: activeTraining.mission.rama,
+        tema: activeTraining.mission.tema,
+        escenarioProblema: activeTraining.mission.escenarioProblema,
+      });
+      onTrainingChange({
+        ...activeTraining,
+        mission: {
+          ...activeTraining.mission,
+          miniAyudaInicial: hint,
+        },
+      });
+      setShowStarterHelp(true);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'No se pudo cargar la mini ayuda inicial.',
+      );
+    } finally {
+      setIsLoadingHint(false);
     }
   };
 
@@ -222,7 +469,15 @@ export function EntrenamientoView({
       });
 
       if (feedback.esCorrecto) {
-        onTrainingCompleted();
+        const branchRama = activeTraining.mission.rama;
+        const grantsRewards = activeTraining.sourceKind !== 'capitulo';
+        if (grantsRewards) {
+          const earned = getExerciseXpReward(ejerciciosPorDisciplina[branchRama] ?? 0);
+          setLastEarnedXp({ amount: earned, rama: branchRama });
+        } else {
+          setLastEarnedXp(null);
+        }
+        onTrainingCompleted(branchRama, grantsRewards);
       }
     } catch (err) {
       setErrorMessage(
@@ -241,13 +496,13 @@ export function EntrenamientoView({
             <Target className="h-3.5 w-3.5 text-teal-400" />
             <span>Prácticas aprobadas: {entrenamientosCompletados}</span>
             <span aria-hidden="true">·</span>
-            <span>Sin recompensas en bitácora · Suma +1 progreso de rango</span>
+            <span>Sin recompensas en bitácora · Suma rango y XP exponencial por disciplina</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-50">
             Campo de entrenamiento
           </h2>
           <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-            Elegí una ficha desbloqueada de tu bitácora o retomá un tema de un capítulo previo con ejercicios inéditos para consolidar tu dominio y subir de rango.
+            Practicá fundamentos básicos ilimitados con consejos prácticos en cada disciplina, entrená alrededor de una ficha de bitácora o generá ejercicios distintos de capítulos previos.
           </p>
         </header>
 
@@ -257,6 +512,24 @@ export function EntrenamientoView({
             aria-label="Origen del entrenamiento"
             className="inline-flex flex-wrap gap-1.5 p-1 bg-[#070c12] border border-[#1d2b3a] rounded-lg"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sourceMode === 'basicos'}
+              onClick={() => {
+                setSourceMode('basicos');
+                setErrorMessage(null);
+              }}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                sourceMode === 'basicos'
+                  ? 'bg-teal-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-slate-100 hover:bg-[#141f2c]'
+              }`}
+            >
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>Fundamentos básicos</span>
+            </button>
+
             <button
               type="button"
               role="tab"
@@ -305,7 +578,124 @@ export function EntrenamientoView({
           </div>
         )}
 
-        {sourceMode === 'ficha' ? (
+        {sourceMode === 'basicos' ? (
+          <div className="space-y-5">
+            <div className="lab-plate rounded-lg p-5 space-y-4">
+              <PlateCorners />
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h3 className="font-display text-base font-semibold text-slate-100">
+                    Práctica continua de fundamentos por disciplina
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-400">
+                    Cada intento genera un ejercicio distinto con consejos prácticos. Completarlo suma XP exponencial en esa disciplina (próximo ejercicio en {basicBranch}:{' '}
+                    <span className="font-mono text-teal-300">
+                      +{getExerciseXpReward(ejerciciosPorDisciplina[basicBranch] ?? 0)} XP
+                    </span>
+                    ).
+                  </p>
+                </div>
+
+                <div className="inline-flex flex-wrap gap-1 p-1 bg-[#070b10] border border-[#1d2b3a] rounded-lg shrink-0">
+                  {(['Matemáticas', 'Física', 'Química', 'Biología'] as RamaCientifica[]).map(
+                    (branch) => {
+                      const Icon = BRANCH_ICON[branch];
+                      const selected = basicBranch === branch;
+                      return (
+                        <button
+                          key={branch}
+                          type="button"
+                          onClick={() => setBasicBranch(branch)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                            selected
+                              ? 'bg-[#15202e] text-teal-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{branch}</span>
+                        </button>
+                      );
+                    },
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {BASIC_FUNDAMENTALS_CATALOG[basicBranch].map((topic, idx) => {
+                const key = `${basicBranch}:${topic.id}`;
+                const isBusy = generatingKey === `basic-${key}`;
+                const practicedCount = basicAttemptCount[key] ?? 0;
+                const Icon = BRANCH_ICON[basicBranch];
+
+                return (
+                  <article
+                    key={key}
+                    className="lab-plate lab-plate-interactive rounded-lg overflow-hidden flex flex-col justify-between"
+                  >
+                    <div
+                      aria-hidden="true"
+                      className={`h-[2px] w-full bg-gradient-to-r ${BRANCH_ACCENT_GRADIENT[basicBranch]}`}
+                    />
+                    <PlateCorners />
+
+                    <div className="p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className={`inline-flex items-center gap-1.5 font-medium ${BRANCH_TEXT_CLASS[basicBranch]}`}>
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{basicBranch} · Fundamento {String(idx + 1).padStart(2, '0')}</span>
+                        </span>
+                        {practicedCount > 0 && (
+                          <span className="font-mono tabular-nums text-slate-400">
+                            {practicedCount} resuelto{practicedCount === 1 ? '' : 's'} hoy
+                          </span>
+                        )}
+                      </div>
+
+                      <h4 className="font-display text-base font-semibold text-slate-50 leading-snug">
+                        {topic.titulo}
+                      </h4>
+
+                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        {topic.descripcion}
+                      </p>
+
+                      <div className="pt-2 border-t border-[#172433] flex items-start gap-2 text-xs text-slate-300 leading-relaxed">
+                        <Lightbulb className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>{topic.tipBase}</span>
+                      </div>
+                    </div>
+
+                    <div className="px-5 py-3 bg-[#070c12] border-t border-[#172433] flex items-center justify-between gap-3">
+                      <span className="font-mono text-xs tabular-nums text-slate-400">
+                        +{getExerciseXpReward(ejerciciosPorDisciplina[basicBranch] ?? 0)} XP
+                      </span>
+                      <button
+                        type="button"
+                        disabled={generatingKey !== null}
+                        onClick={() => handleStartBasicTopic(basicBranch, topic)}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-teal-500 hover:bg-teal-400 disabled:bg-[#15202e] disabled:text-slate-400 text-slate-950 transition-colors whitespace-nowrap"
+                      >
+                        {isBusy ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>Generando ejercicio...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Target className="h-3.5 w-3.5" />
+                            <span>Practicar fundamento</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : sourceMode === 'ficha' ? (
           bitacora.length === 0 ? (
             <div className="lab-plate rounded-lg p-12 text-center space-y-4">
               <PlateCorners />
@@ -505,11 +895,16 @@ export function EntrenamientoView({
         ) : (
           <div className="lab-plate rounded-lg overflow-hidden">
             <PlateCorners />
-            <div className="px-6 py-4 bg-[#070c12] border-b border-[#172433] flex items-center gap-2">
-              <History className="h-4 w-4 text-teal-400 shrink-0" />
-              <h3 className="font-display text-base font-semibold text-slate-100">
-                Capítulos previos disponibles para nuevos ejercicios
-              </h3>
+            <div className="px-6 py-4 bg-[#070c12] border-b border-[#172433] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-teal-400 shrink-0" />
+                <h3 className="font-display text-base font-semibold text-slate-100">
+                  Capítulos previos disponibles para nuevos ejercicios
+                </h3>
+              </div>
+              <span className="text-xs text-slate-400">
+                Práctica libre sin recompensas
+              </span>
             </div>
 
             <div className="divide-y divide-[#172433]">
@@ -580,7 +975,13 @@ export function EntrenamientoView({
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-400">
             <span>Campo de entrenamiento</span>
             <span aria-hidden="true">·</span>
-            <span>{sourceKind === 'ficha' ? 'Desde ficha' : 'Tema de capítulo previo'}</span>
+            <span>
+              {sourceKind === 'ficha'
+                ? 'Desde ficha'
+                : sourceKind === 'basicos'
+                  ? 'Fundamento básico'
+                  : 'Tema de capítulo previo'}
+            </span>
             <span aria-hidden="true">·</span>
             <span className={BRANCH_TEXT_CLASS[mission.rama]}>{mission.rama}</span>
             <span aria-hidden="true">·</span>
@@ -598,6 +999,7 @@ export function EntrenamientoView({
               onClick={() => {
                 if (completedTraining) {
                   onTrainingChange(null);
+                  setShowStarterHelp(false);
                   setErrorMessage(null);
                 } else {
                   setConfirmExit(true);
@@ -615,6 +1017,7 @@ export function EntrenamientoView({
                 onClick={() => {
                   onTrainingChange(null);
                   setConfirmExit(false);
+                  setShowStarterHelp(false);
                   setErrorMessage(null);
                 }}
                 className="px-3 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors whitespace-nowrap"
@@ -679,6 +1082,27 @@ export function EntrenamientoView({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleToggleStarterHelp}
+              disabled={isLoadingHint}
+              aria-expanded={showStarterHelp}
+              title="Mini ayuda sutil para comenzar"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                showStarterHelp
+                  ? 'bg-teal-500/15 border-teal-500/50 text-teal-200'
+                  : 'bg-[#0d141d] border-[#1d2b3a] text-slate-200 hover:bg-[#141f2c] hover:text-teal-300'
+              }`}
+            >
+              {isLoadingHint ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-400" />
+              ) : (
+                <HelpCircle className="h-3.5 w-3.5 text-teal-400 shrink-0" />
+              )}
+              <span className="font-mono font-bold">?</span>
+              <span className="hidden sm:inline">Mini ayuda</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setBookPage(0)}
               disabled={bookPage === 0}
               aria-label="Página anterior"
@@ -700,6 +1124,54 @@ export function EntrenamientoView({
             </button>
           </div>
         </div>
+
+        <AnimatePresence initial={false}>
+          {showStarterHelp && mission.miniAyudaInicial && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="overflow-hidden border-b border-teal-800/40 bg-[#09131d]"
+            >
+              <div className="px-6 py-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-300">
+                    <HelpCircle className="h-4 w-4 shrink-0" />
+                    <span>Mini ayuda para comenzar (orientación sutil)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowStarterHelp(false)}
+                    className="text-xs text-slate-400 hover:text-slate-200 transition-colors"
+                  >
+                    Ocultar
+                  </button>
+                </div>
+
+                {mission.miniAyudaInicial.preguntasDisparadoras.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {mission.miniAyudaInicial.preguntasDisparadoras.map((pregunta, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200 leading-relaxed">
+                        <span className="font-mono text-xs text-teal-400 mt-0.5 shrink-0">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span>{pregunta}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {mission.miniAyudaInicial.consejoSutil && (
+                  <p className="pt-2.5 border-t border-[#172433] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    <span className="font-medium text-teal-300">Consejo sutil: </span>
+                    {mission.miniAyudaInicial.consejoSutil}
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="relative p-6 sm:p-8 overflow-hidden">
           <div
@@ -770,11 +1242,22 @@ export function EntrenamientoView({
                     Situación práctica de entrenamiento
                   </h3>
                 </div>
+                {mission.consejoPractico && (
+                  <div className="rounded-md bg-[#060a10] border border-amber-700/40 px-4 py-3 flex items-start gap-2.5 text-xs sm:text-sm text-amber-100/95 leading-relaxed">
+                    <Lightbulb className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-amber-300">Consejo práctico: </span>
+                      <span>{mission.consejoPractico}</span>
+                    </div>
+                  </div>
+                )}
                 <p className="text-sm sm:text-base leading-relaxed text-slate-100 whitespace-pre-line max-w-3xl">
                   {mission.escenarioProblema}
                 </p>
                 <p className="pt-4 border-t border-[#172433] text-xs text-slate-400">
-                  Esta práctica otorga +1 progreso en el rango de investigador y no suma fichas a la bitácora.
+                  {sourceKind === 'capitulo'
+                    ? 'Rejugar un capítulo previo es práctica libre sin recompensas (no suma fichas, progreso de rango ni XP).'
+                    : `Esta práctica otorga XP exponencial en ${mission.rama} y +1 progreso de rango, sin fichas en bitácora.`}
                 </p>
               </motion.div>
             )}
@@ -867,26 +1350,62 @@ export function EntrenamientoView({
                 <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
                 <span>Práctica completada con éxito</span>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-300">
-                <Award className="h-4 w-4 shrink-0" />
-                <span>+1 progreso de rango (sin recompensas en bitácora)</span>
-              </span>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-teal-300">
+                {sourceKind === 'capitulo' ? (
+                  <span className="text-slate-400">Práctica libre sin recompensas</span>
+                ) : (
+                  <>
+                    {lastEarnedXp && (
+                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span>+{lastEarnedXp.amount} XP en {lastEarnedXp.rama}</span>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 text-slate-300">
+                      <Award className="h-4 w-4 text-teal-400 shrink-0" />
+                      <span>+1 progreso de rango</span>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
             <p className="text-sm leading-relaxed text-slate-100 whitespace-pre-line">
               {lastFeedback.narrativaResultado}
             </p>
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
+              {sourceKind === 'basicos' && activeBasicTopic && (
+                <button
+                  type="button"
+                  disabled={generatingKey !== null}
+                  onClick={() => handleStartBasicTopic(activeBasicTopic.rama, activeBasicTopic.topic)}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:bg-[#15202e] disabled:text-slate-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap"
+                >
+                  {generatingKey ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Preparando ejercicio distinto...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>Siguiente ejercicio distinto</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   onTrainingChange(null);
+                  setShowStarterHelp(false);
                   setErrorMessage(null);
                 }}
                 className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors whitespace-nowrap"
               >
-                <span>Practicar otro ejercicio</span>
+                <span>Practicar otro tema</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>

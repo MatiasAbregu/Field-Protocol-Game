@@ -215,6 +215,9 @@ async function startServer() {
         '   - "desarrollo_libre": IDEAL cuando el tema requiere diseñar un protocolo experimental de laboratorio, demostrar una proposición matemática o explicar un mecanismo biológico/metabólico paso a paso. Cargá aspectosDesarrollo con 2 o 3 consignas breves y dejá opciones, atomosPaleta y bloquesFormula como [].',
         '7. En ejercicioInteractivo.preguntaGuia redactá la consigna directa para esa pizarra interactiva sin revelar la solución.',
         '8. OBLIGATORIO: Completá todos los campos de texto requeridos con contenido sustancial en español.',
+        '9. En miniAyudaInicial incluí una micro-ayuda sutil para cuando el estudiante recién arranca (NUNCA reveles la respuesta ni despejes la ecuación final):',
+        '   - preguntasDisparadoras: 2 o 3 preguntas breves que orienten cómo identificar datos relevantes, principio aplicable o punto de partida.',
+        '   - consejoSutil: 1 consejo breve y delicado sobre dónde prestar atención primero (ej. unidades, esquema, reactivo limitante o variables).',
         ...trainingRules,
       ].join('\n');
 
@@ -238,6 +241,10 @@ async function startServer() {
         };
         escenarioProblema: string;
         solucionReferencia: string;
+        miniAyudaInicial: {
+          preguntasDisparadoras: string[];
+          consejoSutil: string;
+        };
         ejercicioInteractivo: {
           tipo: string;
           preguntaGuia: string;
@@ -301,6 +308,22 @@ async function startServer() {
                     type: Type.STRING,
                     description:
                       'Resolución paso a paso completa y rigurosa con ecuaciones, análisis de unidades, configuración/opción correcta y resultado final exacto.',
+                  },
+                  miniAyudaInicial: {
+                    type: Type.OBJECT,
+                    description: 'Micro-ayuda sutil para comenzar el análisis sin revelar la respuesta.',
+                    properties: {
+                      preguntasDisparadoras: {
+                        type: Type.ARRAY,
+                        description: '2 o 3 preguntas breves orientadoras para arrancar el planteo.',
+                        items: { type: Type.STRING },
+                      },
+                      consejoSutil: {
+                        type: Type.STRING,
+                        description: '1 consejo sutil y práctico para enfocar el arranque sin resolverlo.',
+                      },
+                    },
+                    required: ['preguntasDisparadoras', 'consejoSutil'],
                   },
                   ejercicioInteractivo: {
                     type: Type.OBJECT,
@@ -370,6 +393,7 @@ async function startServer() {
                   'guiaBriefing',
                   'escenarioProblema',
                   'solucionReferencia',
+                  'miniAyudaInicial',
                   'ejercicioInteractivo',
                 ],
                 required: [
@@ -377,6 +401,7 @@ async function startServer() {
                   'guiaBriefing',
                   'escenarioProblema',
                   'solucionReferencia',
+                  'miniAyudaInicial',
                   'ejercicioInteractivo',
                 ],
               },
@@ -399,6 +424,25 @@ async function startServer() {
             typeof parsed.escenarioProblema === 'string' ? parsed.escenarioProblema.trim() : '';
           const solucionReferencia =
             typeof parsed.solucionReferencia === 'string' ? parsed.solucionReferencia.trim() : '';
+
+          const rawMiniAyuda = (parsed.miniAyudaInicial ?? {}) as Record<string, unknown>;
+          const preguntasDisparadoras = Array.isArray(rawMiniAyuda.preguntasDisparadoras)
+            ? rawMiniAyuda.preguntasDisparadoras
+                .map((q: unknown) => (typeof q === 'string' ? q.trim() : ''))
+                .filter((q: string) => q.length > 0)
+                .slice(0, 3)
+            : [];
+          const consejoSutil =
+            typeof rawMiniAyuda.consejoSutil === 'string' && rawMiniAyuda.consejoSutil.trim().length >= 8
+              ? rawMiniAyuda.consejoSutil.trim()
+              : 'Identificá primero qué magnitud te piden y verificá que todos los datos estén en unidades coherentes.';
+          const finalPreguntas =
+            preguntasDisparadoras.length > 0
+              ? preguntasDisparadoras
+              : [
+                  '¿Qué magnitud, estructura o principio científico central está en juego en esta situación?',
+                  '¿Cuáles son los datos útiles del enunciado y qué unidades tienen?',
+                ];
 
           const rawEj = parsed.ejercicioInteractivo ?? {};
           const rawTipo = typeof rawEj.tipo === 'string' ? rawEj.tipo.trim() : '';
@@ -492,6 +536,10 @@ async function startServer() {
             },
             escenarioProblema,
             solucionReferencia,
+            miniAyudaInicial: {
+              preguntasDisparadoras: finalPreguntas,
+              consejoSutil,
+            },
             ejercicioInteractivo: {
               tipo,
               preguntaGuia,
@@ -515,6 +563,399 @@ async function startServer() {
 
       res.json(parsedMission);
     } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  app.post('/api/mission/hint', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const rama = asTrimmedString(body.rama, 30);
+      const tema = asTrimmedString(body.tema, 200);
+      const escenarioProblema = asTrimmedString(body.escenarioProblema, 8000);
+
+      if (!VALID_BRANCHES.has(rama) || !tema || !escenarioProblema) {
+        res.status(400).json({ error: 'Faltan datos de la misión para armar la mini ayuda.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const systemInstruction = [
+        'Sos un mentor científico socrático en Field Protocol // 8.',
+        'Tu tarea es dar una mini ayuda inicial MUY SUTIL para que un investigador pueda arrancar el problema sin trabarse.',
+        'Tenés TERMINANTEMENTE PROHIBIDO dar la respuesta, despejar el cálculo completo o decir qué opción o valor elegir.',
+        'Usá español rioplatense claro, sin Title Case y sin usar la palabra "perito".',
+      ].join('\n');
+
+      const userPrompt = [
+        `Disciplina: ${rama}`,
+        `Tema: ${tema}`,
+        `Problema:\n${escenarioProblema}`,
+        '',
+        'Generá 2 o 3 preguntas disparadoras breves y 1 consejo sutil de punto de partida.',
+      ].join('\n');
+
+      const hint = await callWithRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                preguntasDisparadoras: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                consejoSutil: { type: Type.STRING },
+              },
+              required: ['preguntasDisparadoras', 'consejoSutil'],
+            },
+          },
+        });
+
+        const rawText = response.text?.trim();
+        if (!rawText) throw new Error('INCOMPLETE_AI_OUTPUT');
+        const parsed = JSON.parse(rawText) as Record<string, unknown>;
+        const preguntas = Array.isArray(parsed.preguntasDisparadoras)
+          ? parsed.preguntasDisparadoras
+              .map((q) => (typeof q === 'string' ? q.trim() : ''))
+              .filter((q) => q.length > 0)
+              .slice(0, 3)
+          : [];
+        const consejo =
+          typeof parsed.consejoSutil === 'string' && parsed.consejoSutil.trim().length >= 8
+            ? parsed.consejoSutil.trim()
+            : 'Empezá anotando los datos con sus unidades y preguntándote qué relación matemática o ley los vincula.';
+
+        return {
+          preguntasDisparadoras:
+            preguntas.length > 0
+              ? preguntas
+              : [
+                  '¿Cuál es la incógnita concreta que necesitás responder?',
+                  '¿Qué principio o regla de conversión vincula tus datos iniciales con esa incógnita?',
+                ],
+          consejoSutil: consejo,
+        };
+      });
+
+      res.json(hint);
+    } catch (error) {
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  app.post('/api/training/basic-generate', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const rama = asTrimmedString(body.rama, 30);
+      const subtemaTitulo = asTrimmedString(body.subtemaTitulo, 200);
+      const subtemaDescripcion = asTrimmedString(body.subtemaDescripcion, 400);
+      const intentoNumero = Math.max(1, Math.floor(Number(body.intentoNumero) || 1));
+      const titulosPrevios = Array.isArray(body.titulosPrevios)
+        ? body.titulosPrevios
+            .map((t: unknown) => asTrimmedString(t, 160))
+            .filter((t: string) => t.length > 0)
+            .slice(-15)
+        : [];
+
+      if (!VALID_BRANCHES.has(rama) || subtemaTitulo.length < 3) {
+        res.status(400).json({ error: 'Seleccioná una disciplina y un fundamento básico válido.' });
+        return;
+      }
+
+      const ai = getAiClient();
+
+      const systemInstruction = [
+        'Sos el instructor de fundamentos básicos de Field Protocol // 8 (estación científica en las Sierras de Córdoba).',
+        'El jugador es un investigador entrenando habilidades esenciales y repetibles de base. Tenés PROHIBIDO usar la palabra "perito".',
+        'Usá español rioplatense natural ("vos", "calculá", "convertí", "aplicá") con tildes y puntuación impecables.',
+        'REGLA DE ESTILO: No uses Title Case en títulos ni etiquetas (mayúscula solo al inicio de oración, nombres propios o símbolos científicos).',
+        '',
+        'REGLAS DEL EJERCICIO DE FUNDAMENTOS BÁSICOS:',
+        '1. Diseñá un ejercicio práctico CONCRETO, directo y ágil sobre el subtema básico pedido, cambiando siempre números, compuestos, unidades, escalas o casos respecto de intentos previos.',
+        '2. En consejoPractico redactá 2 o 3 líneas con una regla mnemotécnica, atajo conceptual o método paso a paso muy práctico para aprender a encarar ejercicios de este tipo sin revelar el número final de este ejercicio.',
+        '3. En guiaBriefing incluí una explicación ultra clara y didáctica de la base teórica (tecnicismo: regla/propiedad exacta; naturalidad: explicación intuitiva en palabras simples; ejemplosVidaReal: dónde aparece esto en mediciones reales).',
+        '4. En escenarioProblema planteá un problema claro de laboratorio o campo con todos los datos necesarios.',
+        '5. En solucionReferencia resolvé paso a paso con exactitud.',
+        '6. En miniAyudaInicial incluí 2 preguntas disparadoras breves y 1 consejo sutil para arrancar sin regalar la respuesta.',
+        '7. En ejercicioInteractivo elegí el formato MÁS ágil entre "armado_formula", "opcion_multiple", "constructor_molecular" (solo Química si trata sobre moléculas/enlaces simples) o "desarrollo_libre".',
+      ].join('\n');
+
+      const userPrompt = [
+        `Disciplina: ${rama}`,
+        `Fundamento básico a practicar: ${subtemaTitulo}`,
+        subtemaDescripcion ? `Enfoque esperado: ${subtemaDescripcion}` : '',
+        `Número de ejercicio en esta sesión: ${intentoNumero}`,
+        titulosPrevios.length > 0
+          ? `Títulos o enunciados previos ya practicados (PROHIBIDO repetir números o plantear el mismo caso):\n${titulosPrevios.map((t: string) => `- ${t}`).join('\n')}`
+          : 'Primer ejercicio de este subtema: creá un caso fresco y claro.',
+        '',
+        'Generá un ejercicio distinto y nuevo respetando estrictamente el esquema JSON.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const parsedBasic = await callWithRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                tituloMision: { type: Type.STRING },
+                consejoPractico: {
+                  type: Type.STRING,
+                  description:
+                    'Consejo práctico concreto (regla útil, orden de pasos o verificación rápida) aplicable a esta categoría sin revelar el resultado.',
+                },
+                guiaBriefing: {
+                  type: Type.OBJECT,
+                  properties: {
+                    tecnicismo: { type: Type.STRING },
+                    naturalidad: { type: Type.STRING },
+                    ejemplosVidaReal: { type: Type.STRING },
+                  },
+                  required: ['tecnicismo', 'naturalidad', 'ejemplosVidaReal'],
+                },
+                escenarioProblema: { type: Type.STRING },
+                solucionReferencia: { type: Type.STRING },
+                miniAyudaInicial: {
+                  type: Type.OBJECT,
+                  properties: {
+                    preguntasDisparadoras: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    consejoSutil: { type: Type.STRING },
+                  },
+                  required: ['preguntasDisparadoras', 'consejoSutil'],
+                },
+                ejercicioInteractivo: {
+                  type: Type.OBJECT,
+                  properties: {
+                    tipo: { type: Type.STRING },
+                    preguntaGuia: { type: Type.STRING },
+                    opciones: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          id: { type: Type.STRING },
+                          texto: { type: Type.STRING },
+                        },
+                        required: ['id', 'texto'],
+                      },
+                    },
+                    atomosPaleta: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    bloquesFormula: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          id: { type: Type.STRING },
+                          etiqueta: { type: Type.STRING },
+                          unidadSugerida: { type: Type.STRING },
+                          fichasDisponibles: {
+                            type: Type.ARRAY,
+                            items: { type: Type.STRING },
+                          },
+                        },
+                        required: ['id', 'etiqueta', 'unidadSugerida', 'fichasDisponibles'],
+                      },
+                    },
+                    aspectosDesarrollo: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: [
+                    'tipo',
+                    'preguntaGuia',
+                    'opciones',
+                    'atomosPaleta',
+                    'bloquesFormula',
+                    'aspectosDesarrollo',
+                  ],
+                },
+              },
+              required: [
+                'tituloMision',
+                'consejoPractico',
+                'guiaBriefing',
+                'escenarioProblema',
+                'solucionReferencia',
+                'miniAyudaInicial',
+                'ejercicioInteractivo',
+              ],
+            },
+          },
+        });
+
+        const rawText = response.text?.trim();
+        if (!rawText) throw new Error('INCOMPLETE_AI_OUTPUT');
+
+        const parsed = JSON.parse(rawText);
+        const tituloMision = typeof parsed.tituloMision === 'string' ? parsed.tituloMision.trim() : '';
+        const consejoPractico =
+          typeof parsed.consejoPractico === 'string' ? parsed.consejoPractico.trim() : '';
+        const guia = parsed.guiaBriefing ?? {};
+        const tecnicismo = typeof guia.tecnicismo === 'string' ? guia.tecnicismo.trim() : '';
+        const naturalidad = typeof guia.naturalidad === 'string' ? guia.naturalidad.trim() : '';
+        const ejemplosVidaReal =
+          typeof guia.ejemplosVidaReal === 'string' ? guia.ejemplosVidaReal.trim() : '';
+        const escenarioProblema =
+          typeof parsed.escenarioProblema === 'string' ? parsed.escenarioProblema.trim() : '';
+        const solucionReferencia =
+          typeof parsed.solucionReferencia === 'string' ? parsed.solucionReferencia.trim() : '';
+
+        const rawMiniAyuda = (parsed.miniAyudaInicial ?? {}) as Record<string, unknown>;
+        const preguntasDisparadoras = Array.isArray(rawMiniAyuda.preguntasDisparadoras)
+          ? rawMiniAyuda.preguntasDisparadoras
+              .map((q: unknown) => (typeof q === 'string' ? q.trim() : ''))
+              .filter((q: string) => q.length > 0)
+              .slice(0, 3)
+          : [];
+        const consejoSutil =
+          typeof rawMiniAyuda.consejoSutil === 'string' && rawMiniAyuda.consejoSutil.trim().length >= 8
+            ? rawMiniAyuda.consejoSutil.trim()
+            : 'Verificá primero qué regla básica conecta tus datos iniciales con el resultado esperado.';
+
+        const rawEj = parsed.ejercicioInteractivo ?? {};
+        const rawTipo = typeof rawEj.tipo === 'string' ? rawEj.tipo.trim() : '';
+        let tipo = VALID_EXERCISE_TYPES.has(rawTipo) ? rawTipo : 'desarrollo_libre';
+        if (rama === 'Matemáticas' && tipo === 'constructor_molecular') {
+          tipo = 'armado_formula';
+        }
+        const preguntaGuia =
+          typeof rawEj.preguntaGuia === 'string' && rawEj.preguntaGuia.trim().length >= 8
+            ? rawEj.preguntaGuia.trim()
+            : 'Completá la resolución paso a paso en la pizarra.';
+
+        const opciones = Array.isArray(rawEj.opciones)
+          ? rawEj.opciones
+              .slice(0, 4)
+              .map((op: Record<string, unknown>, idx: number) => ({
+                id:
+                  typeof op?.id === 'string' && op.id.trim()
+                    ? op.id.trim().slice(0, 4)
+                    : ['A', 'B', 'C', 'D'][idx] || String(idx + 1),
+                texto: typeof op?.texto === 'string' ? op.texto.trim() : '',
+              }))
+              .filter((op: { id: string; texto: string }) => op.texto.length > 0)
+          : [];
+
+        const atomosPaleta = Array.isArray(rawEj.atomosPaleta)
+          ? rawEj.atomosPaleta
+              .map((sym: unknown) => (typeof sym === 'string' ? sym.trim() : ''))
+              .filter((sym: string) => sym.length > 0 && sym.length <= 4)
+              .slice(0, 8)
+          : [];
+
+        const bloquesFormula = Array.isArray(rawEj.bloquesFormula)
+          ? rawEj.bloquesFormula
+              .slice(0, 6)
+              .map((b: Record<string, unknown>, idx: number) => ({
+                id:
+                  typeof b?.id === 'string' && b.id.trim()
+                    ? b.id.trim().slice(0, 40)
+                    : `bloque_${idx + 1}`,
+                etiqueta: typeof b?.etiqueta === 'string' ? b.etiqueta.trim() : '',
+                unidadSugerida: typeof b?.unidadSugerida === 'string' ? b.unidadSugerida.trim() : '',
+                fichasDisponibles: Array.isArray(b?.fichasDisponibles)
+                  ? b.fichasDisponibles
+                      .map((f: unknown) => (typeof f === 'string' ? f.trim() : ''))
+                      .filter((f: string) => f.length > 0)
+                      .slice(0, 6)
+                  : [],
+              }))
+              .filter((b: { etiqueta: string }) => b.etiqueta.length > 0)
+          : [];
+
+        const aspectosDesarrollo = Array.isArray(rawEj.aspectosDesarrollo)
+          ? rawEj.aspectosDesarrollo
+              .map((a: unknown) => (typeof a === 'string' ? a.trim() : ''))
+              .filter((a: string) => a.length > 0)
+              .slice(0, 4)
+          : [];
+
+        if (tipo === 'opcion_multiple' && opciones.length < 2) tipo = 'desarrollo_libre';
+        if (tipo === 'armado_formula' && bloquesFormula.length < 1) tipo = 'desarrollo_libre';
+        if (tipo === 'constructor_molecular' && atomosPaleta.length < 2) {
+          atomosPaleta.push('C', 'H', 'O', 'N', 'Cl');
+        }
+        if (tipo === 'desarrollo_libre' && aspectosDesarrollo.length === 0) {
+          aspectosDesarrollo.push('Regla básica aplicada', 'Cálculo y verificación de resultado');
+        }
+
+        if (
+          tituloMision.length < 3 ||
+          tecnicismo.length < 20 ||
+          naturalidad.length < 20 ||
+          escenarioProblema.length < 30 ||
+          solucionReferencia.length < 15
+        ) {
+          throw new Error('INCOMPLETE_AI_OUTPUT');
+        }
+
+        return {
+          capitulo: intentoNumero,
+          rama,
+          tema: subtemaTitulo,
+          tituloMision,
+          consejoPractico:
+            consejoPractico ||
+            'Escribí siempre los factores de conversión o propiedades paso a paso y comprobá que el orden de magnitud final tenga sentido.',
+          guiaBriefing: {
+            tecnicismo,
+            naturalidad,
+            ejemplosVidaReal:
+              ejemplosVidaReal || 'Este fundamento aparece de forma directa en cálculos y mediciones de laboratorio.',
+          },
+          escenarioProblema,
+          solucionReferencia,
+          miniAyudaInicial: {
+            preguntasDisparadoras:
+              preguntasDisparadoras.length > 0
+                ? preguntasDisparadoras
+                : [
+                    '¿Qué propiedad fundamental o factor de conversión conecta los datos del enunciado?',
+                    '¿Qué unidad o forma matemática necesitás obtener al final?',
+                  ],
+            consejoSutil,
+          },
+          ejercicioInteractivo: {
+            tipo,
+            preguntaGuia,
+            opciones,
+            atomosPaleta,
+            bloquesFormula,
+            aspectosDesarrollo,
+          },
+        };
+      });
+
+      res.json(parsedBasic);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INCOMPLETE_AI_OUTPUT') {
+        res.status(502).json({
+          error: 'La IA devolvió un ejercicio incompleto. Intentá generarlo nuevamente.',
+        });
+        return;
+      }
       const mapped = mapGeminiError(error);
       res.status(mapped.status).json({ error: mapped.message });
     }

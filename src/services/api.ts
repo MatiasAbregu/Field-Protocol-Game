@@ -4,6 +4,7 @@ import type {
   FichaBitacora,
   GeneratedMission,
   GameState,
+  MiniAyudaInicial,
   RamaCientifica,
   TipoBitacora,
   TipoEjercicio,
@@ -49,6 +50,41 @@ const VALID_EXERCISE_TYPES = new Set<TipoEjercicio>([
   'desarrollo_libre',
 ]);
 
+function parseInteractivePayload(rawEj: Record<string, unknown> | undefined): EjercicioInteractivo {
+  const src = rawEj ?? {};
+  const tipo: TipoEjercicio = VALID_EXERCISE_TYPES.has(src.tipo as TipoEjercicio)
+    ? (src.tipo as TipoEjercicio)
+    : 'desarrollo_libre';
+
+  return {
+    tipo,
+    preguntaGuia:
+      typeof src.preguntaGuia === 'string' && src.preguntaGuia.trim()
+        ? src.preguntaGuia.trim()
+        : 'Analizá el escenario y resolvé el problema en la pizarra.',
+    opciones: Array.isArray(src.opciones) ? src.opciones : [],
+    atomosPaleta: Array.isArray(src.atomosPaleta) ? src.atomosPaleta : [],
+    bloquesFormula: Array.isArray(src.bloquesFormula) ? src.bloquesFormula : [],
+    aspectosDesarrollo: Array.isArray(src.aspectosDesarrollo) ? src.aspectosDesarrollo : [],
+  };
+}
+
+function parseMiniAyuda(raw: unknown): MiniAyudaInicial | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const preguntas = Array.isArray(obj.preguntasDisparadoras)
+    ? obj.preguntasDisparadoras
+        .map((q) => (typeof q === 'string' ? q.trim() : ''))
+        .filter((q) => q.length > 0)
+    : [];
+  const consejoSutil = typeof obj.consejoSutil === 'string' ? obj.consejoSutil.trim() : '';
+  if (preguntas.length === 0 && !consejoSutil) return undefined;
+  return {
+    preguntasDisparadoras: preguntas,
+    consejoSutil,
+  };
+}
+
 export async function generateMissionChapter(params: GenerateMissionParams): Promise<GeneratedMission> {
   const response = await fetch('/api/mission/generate', {
     method: 'POST',
@@ -85,23 +121,6 @@ export async function generateMissionChapter(params: GenerateMissionParams): Pro
     );
   }
 
-  const rawEj = data.ejercicioInteractivo ?? {};
-  const tipo: TipoEjercicio = VALID_EXERCISE_TYPES.has(rawEj.tipo)
-    ? rawEj.tipo
-    : 'desarrollo_libre';
-
-  const ejercicioInteractivo: EjercicioInteractivo = {
-    tipo,
-    preguntaGuia:
-      typeof rawEj.preguntaGuia === 'string' && rawEj.preguntaGuia.trim()
-        ? rawEj.preguntaGuia.trim()
-        : 'Analizá el escenario y resolvé el problema en la pizarra.',
-    opciones: Array.isArray(rawEj.opciones) ? rawEj.opciones : [],
-    atomosPaleta: Array.isArray(rawEj.atomosPaleta) ? rawEj.atomosPaleta : [],
-    bloquesFormula: Array.isArray(rawEj.bloquesFormula) ? rawEj.bloquesFormula : [],
-    aspectosDesarrollo: Array.isArray(rawEj.aspectosDesarrollo) ? rawEj.aspectosDesarrollo : [],
-  };
-
   return {
     capitulo: params.capituloActual,
     rama: params.rama,
@@ -114,7 +133,95 @@ export async function generateMissionChapter(params: GenerateMissionParams): Pro
     },
     escenarioProblema,
     solucionReferencia,
-    ejercicioInteractivo,
+    miniAyudaInicial: parseMiniAyuda(data.miniAyudaInicial),
+    ejercicioInteractivo: parseInteractivePayload(data.ejercicioInteractivo),
+  };
+}
+
+export async function fetchMissionStarterHint(params: {
+  rama: RamaCientifica;
+  tema: string;
+  escenarioProblema: string;
+}): Promise<MiniAyudaInicial> {
+  const response = await fetch('/api/mission/hint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof data.error === 'string' ? data.error : 'No se pudo obtener la mini ayuda.');
+  }
+
+  const parsed = parseMiniAyuda(data);
+  if (!parsed) {
+    return {
+      preguntasDisparadoras: [
+        '¿Qué magnitud o concepto central te pide responder la consigna?',
+        '¿Qué datos concretos ya tenés y qué relación o ecuación los conecta?',
+      ],
+      consejoSutil: 'Empezá ordenando los datos con sus unidades antes de realizar cualquier cálculo.',
+    };
+  }
+  return parsed;
+}
+
+export async function generateBasicTrainingExercise(params: {
+  rama: RamaCientifica;
+  subtemaTitulo: string;
+  subtemaDescripcion: string;
+  intentoNumero: number;
+  titulosPrevios: string[];
+}): Promise<GeneratedMission> {
+  const response = await fetch('/api/training/basic-generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === 'string' ? data.error : 'No se pudo generar el ejercicio básico.',
+    );
+  }
+
+  const tituloMision = typeof data.tituloMision === 'string' ? data.tituloMision.trim() : '';
+  const consejoPractico =
+    typeof data.consejoPractico === 'string' ? data.consejoPractico.trim() : '';
+  const guia = data.guiaBriefing ?? {};
+  const tecnicismo = typeof guia.tecnicismo === 'string' ? guia.tecnicismo.trim() : '';
+  const naturalidad = typeof guia.naturalidad === 'string' ? guia.naturalidad.trim() : '';
+  const ejemplosVidaReal =
+    typeof guia.ejemplosVidaReal === 'string' ? guia.ejemplosVidaReal.trim() : '';
+  const escenarioProblema =
+    typeof data.escenarioProblema === 'string' ? data.escenarioProblema.trim() : '';
+  const solucionReferencia =
+    typeof data.solucionReferencia === 'string' ? data.solucionReferencia.trim() : '';
+
+  if (!tituloMision || !tecnicismo || !naturalidad || !escenarioProblema || !solucionReferencia) {
+    throw new Error('El ejercicio generado llegó incompleto. Intentá nuevamente.');
+  }
+
+  return {
+    capitulo: params.intentoNumero,
+    rama: params.rama,
+    tema: params.subtemaTitulo,
+    tituloMision,
+    consejoPractico:
+      consejoPractico ||
+      'Anotá primero la regla o equivalencia base y comprobá paso a paso el signo y las unidades.',
+    guiaBriefing: {
+      tecnicismo,
+      naturalidad,
+      ejemplosVidaReal:
+        ejemplosVidaReal || 'Fundamento de uso cotidiano en cálculos científicos y mediciones.',
+    },
+    escenarioProblema,
+    solucionReferencia,
+    miniAyudaInicial: parseMiniAyuda(data.miniAyudaInicial),
+    ejercicioInteractivo: parseInteractivePayload(data.ejercicioInteractivo),
   };
 }
 

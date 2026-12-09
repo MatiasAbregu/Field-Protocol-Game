@@ -3,16 +3,22 @@ import {
   Atom,
   Award,
   Compass,
+  Dna,
   Download,
   FlaskConical,
   RefreshCw,
+  Sigma,
   Target,
   TestTube2,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppView, DesktopUpdateStatus } from '../types.ts';
-import { CHAPTERS_PER_RANK, type RankProgress } from '../utils/storage.ts';
+import type { AppView, DesktopUpdateStatus, RamaCientifica } from '../types.ts';
+import {
+  CHAPTERS_PER_RANK,
+  type RankProgress,
+  getDisciplineLevelProgress,
+} from '../utils/storage.ts';
 import { PlateCorners } from './SpecimenPlate.tsx';
 
 interface SidebarProps {
@@ -21,6 +27,7 @@ interface SidebarProps {
   capituloActual: number;
   totalBitacora: number;
   rankProgress: RankProgress;
+  xpDisciplinas: Record<RamaCientifica, number>;
   onExportJson: () => void;
   onImportJsonFile: (file: File) => void;
   importFeedback: { type: 'success' | 'error'; message: string } | null;
@@ -36,12 +43,25 @@ const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ class
   { id: 'historial', label: 'Historial y datos JSON', icon: TestTube2 },
 ];
 
+const DISCIPLINE_ROWS: {
+  rama: RamaCientifica;
+  icon: React.ComponentType<{ className?: string }>;
+  textClass: string;
+  barClass: string;
+}[] = [
+  { rama: 'Química', icon: FlaskConical, textClass: 'text-emerald-400', barClass: 'bg-emerald-400' },
+  { rama: 'Física', icon: Atom, textClass: 'text-sky-400', barClass: 'bg-sky-400' },
+  { rama: 'Biología', icon: Dna, textClass: 'text-amber-400', barClass: 'bg-amber-400' },
+  { rama: 'Matemáticas', icon: Sigma, textClass: 'text-violet-400', barClass: 'bg-violet-400' },
+];
+
 export function Sidebar({
   activeView,
   onSelectView,
   capituloActual,
   totalBitacora,
   rankProgress,
+  xpDisciplinas,
   onExportJson,
   onImportJsonFile,
   importFeedback,
@@ -81,8 +101,8 @@ export function Sidebar({
   );
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0d141d] border-r border-[#1d2b3a] p-5">
-      <div className="space-y-6">
+    <div className="flex min-h-full flex-col justify-between bg-[#0d141d] border-r border-[#1d2b3a] p-5 gap-6">
+      <div className="space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#070b10] border border-teal-800/70 flex items-center justify-center shrink-0">
@@ -194,6 +214,41 @@ export function Sidebar({
                 {totalBitacora}
               </p>
             </div>
+          </div>
+        </section>
+
+        <section
+          aria-label="Experiencia en la disciplina"
+          className="lab-plate rounded-lg overflow-hidden p-4 space-y-3"
+        >
+          <PlateCorners />
+          <p className="text-xs font-medium text-slate-400">Experiencia en la disciplina</p>
+
+          <div className="space-y-3">
+            {DISCIPLINE_ROWS.map((row) => {
+              const Icon = row.icon;
+              const xp = xpDisciplinas[row.rama] ?? 0;
+              const progress = getDisciplineLevelProgress(xp);
+              return (
+                <div key={row.rama} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className={`inline-flex items-center gap-1.5 font-medium ${row.textClass}`}>
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{row.rama}</span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-300">
+                      Nv. {progress.nivel} · {progress.xpTotal} XP
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-[#15202e] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-200 ${row.barClass}`}
+                      style={{ width: `${progress.porcentaje}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>
@@ -324,7 +379,7 @@ export function Sidebar({
 
   return (
     <>
-      <aside className="hidden lg:block lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
+      <aside className="hidden lg:block lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">
         {sidebarContent}
       </aside>
 
@@ -335,7 +390,9 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative w-72 max-w-[85vw] h-full z-10">{sidebarContent}</div>
+          <div className="relative w-72 max-w-[85vw] h-full overflow-y-auto z-10">
+            {sidebarContent}
+          </div>
         </div>
       )}
     </>

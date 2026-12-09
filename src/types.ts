@@ -26,8 +26,15 @@ export interface GameState {
   resumenHistoria: string;
   ultimoCapituloResumen: string;
   entrenamientosCompletados: number;
+  xpDisciplinas: Record<RamaCientifica, number>;
+  ejerciciosPorDisciplina: Record<RamaCientifica, number>;
   historialCapitulos: HistorialCapitulo[];
   bitacora: FichaBitacora[];
+}
+
+export interface MiniAyudaInicial {
+  preguntasDisparadoras: string[];
+  consejoSutil: string;
 }
 
 export interface GuiaBriefing {
@@ -96,6 +103,8 @@ export interface GeneratedMission {
   escenarioProblema: string;
   solucionReferencia: string;
   ejercicioInteractivo: EjercicioInteractivo;
+  miniAyudaInicial?: MiniAyudaInicial;
+  consejoPractico?: string;
 }
 
 export interface EvaluationAttemptFeedback {
@@ -115,7 +124,7 @@ export interface ActiveMissionSession {
   completedChapter: boolean;
 }
 
-export type TrainingSourceKind = 'ficha' | 'capitulo';
+export type TrainingSourceKind = 'ficha' | 'capitulo' | 'basicos';
 
 export interface ActiveTrainingSession {
   sourceKind: TrainingSourceKind;

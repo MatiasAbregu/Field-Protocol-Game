@@ -18,6 +18,7 @@ import {
   Microscope,
   RotateCcw,
   Sigma,
+  Sparkles,
   TestTube2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -31,6 +32,7 @@ import {
   type DynamicLabScene,
   evaluateMissionAttempt,
   fetchDynamicLabScenes,
+  fetchMissionStarterHint,
   generateMissionChapter,
 } from '../services/api.ts';
 import { createDefaultRespuestaInteractiva } from '../utils/storage.ts';
@@ -49,6 +51,7 @@ interface MissionViewProps {
   ultimoCapituloResumen: string;
   ultimoCapituloInfo: HistorialCapitulo | null;
   activeSession: ActiveMissionSession | null;
+  lastChapterXpEarned?: { amount: number; rama: RamaCientifica } | null;
   onSessionChange: (session: ActiveMissionSession | null) => void;
   onChapterCompleted: (params: {
     tema: string;
@@ -108,6 +111,7 @@ export function MissionView({
   ultimoCapituloResumen,
   ultimoCapituloInfo,
   activeSession,
+  lastChapterXpEarned,
   onSessionChange,
   onChapterCompleted,
   onUpdateActiveChapterBranch,
@@ -124,6 +128,8 @@ export function MissionView({
   const [externalScenes, setExternalScenes] = useState<DynamicLabScene[]>([]);
   const [failedSceneUrls, setFailedSceneUrls] = useState<Record<string, boolean>>({});
   const [sceneOffset, setSceneOffset] = useState(0);
+  const [showStarterHelp, setShowStarterHelp] = useState(false);
+  const [isLoadingHint, setIsLoadingHint] = useState(false);
 
   const summaryRama = ultimoCapituloInfo?.rama ?? rama;
   const defaultLocalIndex = getSceneIndexForChapter(
@@ -187,6 +193,7 @@ export function MissionView({
       });
 
       setBookPage(0);
+      setShowStarterHelp(false);
       onSessionChange({
         mission,
         intentoUsuario: '',
@@ -262,14 +269,53 @@ export function MissionView({
     onSessionChange(null);
     setTema('');
     setBookPage(0);
+    setShowStarterHelp(false);
     setErrorMessage(null);
   };
 
   const handleAbortActiveMission = () => {
     onSessionChange(null);
     setBookPage(0);
+    setShowStarterHelp(false);
     setConfirmResetMission(false);
     setErrorMessage(null);
+  };
+
+  const handleToggleStarterHelp = async () => {
+    if (!activeSession) return;
+    if (showStarterHelp) {
+      setShowStarterHelp(false);
+      return;
+    }
+
+    if (activeSession.mission.miniAyudaInicial) {
+      setShowStarterHelp(true);
+      return;
+    }
+
+    setIsLoadingHint(true);
+    setErrorMessage(null);
+    try {
+      const hint = await fetchMissionStarterHint({
+        rama: activeSession.mission.rama,
+        tema: activeSession.mission.tema,
+        escenarioProblema: activeSession.mission.escenarioProblema,
+      });
+      onSessionChange({
+        ...activeSession,
+        mission: {
+          ...activeSession.mission,
+          miniAyudaInicial: hint,
+        },
+      });
+      setShowStarterHelp(true);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'No se pudo cargar la mini ayuda inicial.',
+      );
+    } finally {
+      setIsLoadingHint(false);
+    }
   };
 
   if (!activeSession) {
@@ -570,6 +616,27 @@ export function MissionView({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleToggleStarterHelp}
+              disabled={isLoadingHint}
+              aria-expanded={showStarterHelp}
+              title="Mini ayuda sutil para comenzar"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+                showStarterHelp
+                  ? 'bg-teal-500/15 border-teal-500/50 text-teal-200'
+                  : 'bg-[#0d141d] border-[#1d2b3a] text-slate-200 hover:bg-[#141f2c] hover:text-teal-300'
+              }`}
+            >
+              {isLoadingHint ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-400" />
+              ) : (
+                <HelpCircle className="h-3.5 w-3.5 text-teal-400 shrink-0" />
+              )}
+              <span className="font-mono font-bold">?</span>
+              <span className="hidden sm:inline">Mini ayuda</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setBookPage(0)}
               disabled={bookPage === 0}
               aria-label="Página anterior"
@@ -593,6 +660,54 @@ export function MissionView({
             </button>
           </div>
         </div>
+
+        <AnimatePresence initial={false}>
+          {showStarterHelp && mission.miniAyudaInicial && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="overflow-hidden border-b border-teal-800/40 bg-[#09131d]"
+            >
+              <div className="px-6 py-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-300">
+                    <HelpCircle className="h-4 w-4 shrink-0" />
+                    <span>Mini ayuda para comenzar (orientación sutil)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowStarterHelp(false)}
+                    className="text-xs text-slate-400 hover:text-slate-200 transition-colors"
+                  >
+                    Ocultar
+                  </button>
+                </div>
+
+                {mission.miniAyudaInicial.preguntasDisparadoras.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {mission.miniAyudaInicial.preguntasDisparadoras.map((pregunta, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200 leading-relaxed">
+                        <span className="font-mono text-xs text-teal-400 mt-0.5 shrink-0">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span>{pregunta}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {mission.miniAyudaInicial.consejoSutil && (
+                  <p className="pt-2.5 border-t border-[#172433] text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    <span className="font-medium text-teal-300">Consejo sutil: </span>
+                    {mission.miniAyudaInicial.consejoSutil}
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="relative p-6 sm:p-8 overflow-hidden">
           <div
@@ -803,9 +918,19 @@ export function MissionView({
             role="status"
             className="pt-5 border-t border-emerald-700/45 space-y-5"
           >
-            <div className="flex items-center gap-2.5 text-emerald-300 font-semibold text-sm">
-              <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
-              <span>Intervención exitosa: capítulo superado</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-emerald-300 font-semibold text-sm">
+                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+                <span>Intervención exitosa: capítulo superado</span>
+              </div>
+              {lastChapterXpEarned && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-teal-300">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    +{lastChapterXpEarned.amount} XP en {lastChapterXpEarned.rama} (×1.5 capítulo)
+                  </span>
+                </span>
+              )}
             </div>
 
             <p className="text-sm leading-relaxed text-slate-100 whitespace-pre-line">

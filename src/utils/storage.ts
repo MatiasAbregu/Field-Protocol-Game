@@ -63,6 +63,54 @@ export function getRankProgress(
 export const INITIAL_STORY_SUMMARY =
   'Sos un investigador científico asignado a una estación de campo aislada en las Sierras de Córdoba. Debés resolver crisis ambientales, técnicas y médicas usando únicamente rigor científico, materias primas y tu propio razonamiento.';
 
+export function createEmptyBranchMap(): Record<RamaCientifica, number> {
+  return {
+    Química: 0,
+    Física: 0,
+    Biología: 0,
+    Matemáticas: 0,
+  };
+}
+
+export function getExerciseXpReward(completedActionsInBranch: number): number {
+  const safeCount = Math.max(0, Math.floor(completedActionsInBranch));
+  return Math.round(50 * Math.pow(1.25, Math.min(safeCount, 12)));
+}
+
+export function getChapterXpReward(completedActionsInBranch: number): number {
+  return Math.round(getExerciseXpReward(completedActionsInBranch) * 1.5);
+}
+
+export interface DisciplineLevelProgress {
+  nivel: number;
+  xpTotal: number;
+  xpEnNivel: number;
+  xpParaSiguienteNivel: number;
+  porcentaje: number;
+}
+
+export function getDisciplineLevelProgress(xpRaw: number): DisciplineLevelProgress {
+  const xpTotal = Math.max(0, Math.floor(xpRaw));
+  let nivel = 1;
+  let remaining = xpTotal;
+  let needed = 100;
+
+  while (remaining >= needed && nivel < 99) {
+    remaining -= needed;
+    nivel += 1;
+    needed = Math.round(100 * Math.pow(1.55, nivel - 1));
+  }
+
+  const porcentaje = Math.min(100, Math.round((remaining / Math.max(1, needed)) * 100));
+  return {
+    nivel,
+    xpTotal,
+    xpEnNivel: remaining,
+    xpParaSiguienteNivel: needed,
+    porcentaje,
+  };
+}
+
 export function createInitialGameState(): GameState {
   return {
     capituloActual: 1,
@@ -70,6 +118,8 @@ export function createInitialGameState(): GameState {
     resumenHistoria: INITIAL_STORY_SUMMARY,
     ultimoCapituloResumen: INITIAL_STORY_SUMMARY,
     entrenamientosCompletados: 0,
+    xpDisciplinas: createEmptyBranchMap(),
+    ejerciciosPorDisciplina: createEmptyBranchMap(),
     historialCapitulos: [],
     bitacora: [],
   };
@@ -196,12 +246,52 @@ export function validateAndNormalizeGameState(raw: unknown): GameState {
 
   const { rangoActual } = getRankProgress(historialCapitulos.length, entrenamientosCompletados);
 
+  const ejerciciosPorDisciplina = createEmptyBranchMap();
+  const hasExplicitCounts =
+    data.ejerciciosPorDisciplina &&
+    typeof data.ejerciciosPorDisciplina === 'object' &&
+    !Array.isArray(data.ejerciciosPorDisciplina);
+
+  if (hasExplicitCounts) {
+    const rawCounts = data.ejerciciosPorDisciplina as Record<string, unknown>;
+    for (const branch of VALID_BRANCHES) {
+      const val = Number(rawCounts[branch]);
+      ejerciciosPorDisciplina[branch] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+    }
+  } else {
+    for (const cap of historialCapitulos) {
+      ejerciciosPorDisciplina[cap.rama] += 1;
+    }
+  }
+
+  const xpDisciplinas = createEmptyBranchMap();
+  const hasExplicitXp =
+    data.xpDisciplinas &&
+    typeof data.xpDisciplinas === 'object' &&
+    !Array.isArray(data.xpDisciplinas);
+
+  if (hasExplicitXp) {
+    const rawXp = data.xpDisciplinas as Record<string, unknown>;
+    for (const branch of VALID_BRANCHES) {
+      const val = Number(rawXp[branch]);
+      xpDisciplinas[branch] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+    }
+  } else {
+    const seenPerBranch = createEmptyBranchMap();
+    for (const cap of historialCapitulos) {
+      xpDisciplinas[cap.rama] += getChapterXpReward(seenPerBranch[cap.rama]);
+      seenPerBranch[cap.rama] += 1;
+    }
+  }
+
   return {
     capituloActual: data.capituloActual,
     rangoInvestigador: rangoActual,
     resumenHistoria: sanitizedSummary,
     ultimoCapituloResumen,
     entrenamientosCompletados,
+    xpDisciplinas,
+    ejerciciosPorDisciplina,
     historialCapitulos,
     bitacora,
   };
