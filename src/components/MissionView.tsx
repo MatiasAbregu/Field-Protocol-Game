@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -14,27 +14,44 @@ import {
   HelpCircle,
   Loader2,
   Microscope,
+  RefreshCw,
   RotateCcw,
+  Sigma,
   TestTube2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { ActiveMissionSession, FichaBitacora, RamaCientifica } from '../types.ts';
+import type {
+  ActiveMissionSession,
+  FichaBitacora,
+  HistorialCapitulo,
+  RamaCientifica,
+} from '../types.ts';
 import { evaluateMissionAttempt, generateMissionChapter } from '../services/api.ts';
 import { createDefaultRespuestaInteractiva } from '../utils/storage.ts';
 import { InteractiveExerciseBoard, buildInteractiveSummary } from './InteractiveExerciseBoard.tsx';
-import { DisciplineMotif, PlateCorners, extractSpecimenSymbol } from './SpecimenPlate.tsx';
+import {
+  DisciplineMotif,
+  LAB_SCENES,
+  PlateCorners,
+  extractSpecimenSymbol,
+  getSceneIndexForChapter,
+} from './SpecimenPlate.tsx';
 
 interface MissionViewProps {
   capituloActual: number;
   resumenHistoria: string;
+  ultimoCapituloResumen: string;
+  ultimoCapituloInfo: HistorialCapitulo | null;
   activeSession: ActiveMissionSession | null;
   onSessionChange: (session: ActiveMissionSession | null) => void;
   onChapterCompleted: (params: {
     tema: string;
     rama: RamaCientifica;
     nuevoResumenHistoria: string;
+    resumenUltimoCapitulo: string;
     nuevasFichas: FichaBitacora[];
   }) => void;
+  onUpdateActiveChapterBranch: (capitulo: number, nextRama: RamaCientifica) => void;
   onOpenBitacora: () => void;
 }
 
@@ -58,28 +75,36 @@ const BRANCH_OPTIONS: {
     icon: Dna,
     activeClass: 'bg-amber-500 text-slate-950 font-semibold',
   },
+  {
+    id: 'Matemáticas',
+    icon: Sigma,
+    activeClass: 'bg-violet-500 text-slate-950 font-semibold',
+  },
 ];
 
 const BRANCH_TEXT_CLASS: Record<RamaCientifica, string> = {
   Química: 'text-emerald-400',
   Física: 'text-sky-400',
   Biología: 'text-amber-400',
+  Matemáticas: 'text-violet-400',
 };
 
 const BRANCH_ACCENT_GRADIENT: Record<RamaCientifica, string> = {
   Química: 'from-transparent via-emerald-400/60 to-transparent',
   Física: 'from-transparent via-sky-400/60 to-transparent',
   Biología: 'from-transparent via-amber-400/60 to-transparent',
+  Matemáticas: 'from-transparent via-violet-400/60 to-transparent',
 };
-
-const LAB_WORKBENCH_IMAGE = '/src/assets/images/lab_workbench_cordoba_1796715468777.jpg';
 
 export function MissionView({
   capituloActual,
   resumenHistoria,
+  ultimoCapituloResumen,
+  ultimoCapituloInfo,
   activeSession,
   onSessionChange,
   onChapterCompleted,
+  onUpdateActiveChapterBranch,
   onOpenBitacora,
 }: MissionViewProps) {
   const [rama, setRama] = useState<RamaCientifica>('Química');
@@ -90,6 +115,22 @@ export function MissionView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmResetMission, setConfirmResetMission] = useState(false);
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
+
+  const defaultSceneIndex = getSceneIndexForChapter(
+    ultimoCapituloInfo?.rama ?? rama,
+    ultimoCapituloInfo?.capitulo ?? capituloActual,
+  );
+  const [sceneIndex, setSceneIndex] = useState<number>(defaultSceneIndex);
+
+  useEffect(() => {
+    setSceneIndex(
+      getSceneIndexForChapter(
+        ultimoCapituloInfo?.rama ?? rama,
+        ultimoCapituloInfo?.capitulo ?? capituloActual,
+      ),
+    );
+    setImageLoadFailed(false);
+  }, [ultimoCapituloInfo?.capitulo, ultimoCapituloInfo?.rama, capituloActual, rama]);
 
   const handleGenerateChapter = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -169,6 +210,8 @@ export function MissionView({
           tema: activeSession.mission.tema,
           rama: activeSession.mission.rama,
           nuevoResumenHistoria: feedback.nuevoResumenHistoria || resumenHistoria,
+          resumenUltimoCapitulo:
+            feedback.resumenUltimoCapitulo || feedback.narrativaResultado || resumenHistoria,
           nuevasFichas: feedback.nuevasFichas,
         });
       }
@@ -212,15 +255,15 @@ export function MissionView({
         </header>
 
         <section
-          aria-label="Contexto narrativo y laboratorio"
+          aria-label="Resumen del último capítulo"
           className="lab-plate rounded-lg overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch"
         >
           <PlateCorners />
-          <div className="md:col-span-5 relative min-h-[210px] bg-[#060a10] border-b md:border-b-0 md:border-r border-[#172433]">
+          <div className="md:col-span-5 relative min-h-[210px] bg-[#060a10] border-b md:border-b-0 md:border-r border-[#172433] group">
             {!imageLoadFailed ? (
               <img
-                src={LAB_WORKBENCH_IMAGE}
-                alt="Mesa de laboratorio químico con matraces Erlenmeyer, bureta de titulación y balanza analítica"
+                src={LAB_SCENES[sceneIndex]?.src}
+                alt={LAB_SCENES[sceneIndex]?.alt}
                 referrerPolicy="no-referrer"
                 onError={() => setImageLoadFailed(true)}
                 className="w-full h-full object-cover"
@@ -228,23 +271,50 @@ export function MissionView({
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[#060a10] text-slate-400">
                 <FlaskConical className="h-8 w-8 text-teal-400 mb-2" />
-                <span className="text-xs font-medium">Laboratorio Sierras de Córdoba</span>
+                <span className="text-xs font-medium">Estación Sierras de Córdoba</span>
               </div>
             )}
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-200 truncate">
+                {LAB_SCENES[sceneIndex]?.caption}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setImageLoadFailed(false);
+                  setSceneIndex((prev) => (prev + 1) % LAB_SCENES.length);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0b121c]/85 hover:bg-[#132030] border border-[#24364a] text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                title="Cambiar escena del laboratorio"
+              >
+                <RefreshCw className="h-3 w-3 text-teal-400" />
+                <span>Otra vista</span>
+              </button>
+            </div>
           </div>
+
           <div className="relative md:col-span-7 p-6 sm:p-7 flex flex-col justify-center space-y-3 overflow-hidden">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -right-4 -bottom-4 text-teal-400 opacity-[0.07]"
             >
-              <DisciplineMotif rama={rama} className="w-28 h-28" />
+              <DisciplineMotif rama={ultimoCapituloInfo?.rama ?? rama} className="w-28 h-28" />
             </div>
-            <div className="relative z-10 flex items-center gap-2 text-xs font-medium text-teal-400">
-              <Microscope className="h-4 w-4 shrink-0" />
-              <span>Bitácora de campaña · Estación Sierras de Córdoba</span>
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-teal-400">
+                <Microscope className="h-4 w-4 shrink-0" />
+                <span>Resumen del último capítulo</span>
+              </div>
+              {ultimoCapituloInfo ? (
+                <span className="text-xs font-mono tabular-nums text-slate-400">
+                  Cap. {String(ultimoCapituloInfo.capitulo).padStart(2, '0')} · {ultimoCapituloInfo.rama} · {ultimoCapituloInfo.tema}
+                </span>
+              ) : (
+                <span className="text-xs text-slate-400">Estación Sierras de Córdoba</span>
+              )}
             </div>
             <p className="relative z-10 text-sm sm:text-base text-slate-200 leading-relaxed">
-              {resumenHistoria}
+              {ultimoCapituloResumen}
             </p>
           </div>
         </section>
@@ -295,7 +365,7 @@ export function MissionView({
               type="text"
               value={tema}
               onChange={(e) => setTema(e.target.value)}
-              placeholder="Ej: Estequiometría y reactivo limitante, Cinemática MRUV u Ósmosis celular"
+              placeholder="Ej: Estequiometría, Cinemática MRUV, Ósmosis celular o Derivadas aplicadas"
               className="w-full rounded-lg bg-[#060a10] border border-[#1d2b3a] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               disabled={isGenerating}
             />
@@ -353,9 +423,38 @@ export function MissionView({
           </h2>
         </div>
 
-        {!completedChapter && (
-          <div className="shrink-0">
-            {!confirmResetMission ? (
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="active-chapter-branch" className="text-xs text-slate-400 whitespace-nowrap">
+              Categoría:
+            </label>
+            <select
+              id="active-chapter-branch"
+              value={mission.rama}
+              onChange={(e) => {
+                const nextRama = e.target.value as RamaCientifica;
+                onSessionChange({
+                  ...activeSession,
+                  mission: {
+                    ...activeSession.mission,
+                    rama: nextRama,
+                  },
+                });
+                if (completedChapter) {
+                  onUpdateActiveChapterBranch(mission.capitulo, nextRama);
+                }
+              }}
+              className="rounded-lg bg-[#0d141d] border border-[#1d2b3a] px-2.5 py-2 text-xs font-medium text-slate-200 focus:border-teal-500 focus:outline-none"
+            >
+              <option value="Química">Química</option>
+              <option value="Física">Física</option>
+              <option value="Biología">Biología</option>
+              <option value="Matemáticas">Matemáticas</option>
+            </select>
+          </div>
+
+          {!completedChapter && (
+            !confirmResetMission ? (
               <button
                 type="button"
                 onClick={() => setConfirmResetMission(true)}
@@ -381,9 +480,9 @@ export function MissionView({
                   Cancelar
                 </button>
               </div>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </header>
 
       <section

@@ -3,17 +3,29 @@ import type {
   EvaluationAttemptFeedback,
   FichaBitacora,
   GeneratedMission,
+  GameState,
   RamaCientifica,
   TipoBitacora,
   TipoEjercicio,
+  TutorPlan,
 } from '../types.ts';
-import { generateUuid } from '../utils/storage.ts';
+import { generateUuid, getTodayIsoDate } from '../utils/storage.ts';
+
+interface TrainingContextPayload {
+  fichaNombre?: string;
+  fichaExpresion?: string;
+  fichaExplicacion?: string;
+  capituloPrevio?: number;
+  temaPrevio?: string;
+}
 
 interface GenerateMissionParams {
   rama: RamaCientifica;
   tema: string;
   capituloActual: number;
   resumenHistoria: string;
+  mode?: 'campana' | 'entrenamiento_ficha' | 'entrenamiento_capitulo';
+  contextoEntrenamiento?: TrainingContextPayload;
 }
 
 interface EvaluateMissionParams {
@@ -27,6 +39,7 @@ interface EvaluateMissionParams {
   tipoEjercicio: TipoEjercicio;
   resumenInteractivo: string;
   intentoUsuario: string;
+  esEntrenamiento?: boolean;
 }
 
 const VALID_EXERCISE_TYPES = new Set<TipoEjercicio>([
@@ -119,7 +132,9 @@ export async function evaluateMissionAttempt(
     throw new Error(typeof data.error === 'string' ? data.error : 'No se pudo evaluar la solución.');
   }
 
-  const rawFichas = Array.isArray(data.nuevasFichas) ? data.nuevasFichas : [];
+  const rawFichas = !params.esEntrenamiento && Array.isArray(data.nuevasFichas)
+    ? data.nuevasFichas
+    : [];
   const nuevasFichas: FichaBitacora[] = rawFichas.map(
     (item: {
       tipo: TipoBitacora;
@@ -144,7 +159,65 @@ export async function evaluateMissionAttempt(
     narrativaResultado: String(data.narrativaResultado ?? ''),
     pistaSocratica: String(data.pistaSocratica ?? ''),
     nuevoResumenHistoria: String(data.nuevoResumenHistoria ?? ''),
+    resumenUltimoCapitulo: String(data.resumenUltimoCapitulo ?? ''),
     nuevasFichas,
+  };
+}
+
+export async function fetchTutorPlan(gameState: GameState): Promise<TutorPlan> {
+  const response = await fetch('/api/tutor/guide', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      capituloActual: gameState.capituloActual,
+      rangoInvestigador: gameState.rangoInvestigador,
+      resumenHistoria: gameState.resumenHistoria,
+      entrenamientosCompletados: gameState.entrenamientosCompletados,
+      historialCapitulos: gameState.historialCapitulos.slice(-24),
+      bitacora: gameState.bitacora.slice(0, 40).map((f) => ({
+        nombre: f.nombre,
+        rama: f.rama,
+        tipo: f.tipo,
+        capitulo: f.capitulo,
+      })),
+    }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === 'string' ? data.error : 'No se pudo consultar al tutor científico.',
+    );
+  }
+
+  const diagnosticoGeneral =
+    typeof data.diagnosticoGeneral === 'string' ? data.diagnosticoGeneral.trim() : '';
+  const rawQuote = data.fraseMotivacional ?? {};
+  const orientaciones = Array.isArray(data.orientaciones) ? data.orientaciones : [];
+
+  if (!diagnosticoGeneral || orientaciones.length === 0) {
+    throw new Error('La respuesta del tutor llegó incompleta. Intentá nuevamente.');
+  }
+
+  return {
+    diagnosticoGeneral,
+    fraseMotivacional: {
+      texto:
+        typeof rawQuote.texto === 'string' && rawQuote.texto.trim()
+          ? rawQuote.texto.trim()
+          : 'La curiosidad disciplinada es el motor de todo descubrimiento.',
+      autor:
+        typeof rawQuote.autor === 'string' && rawQuote.autor.trim()
+          ? rawQuote.autor.trim()
+          : 'Marie Curie',
+      disciplina:
+        typeof rawQuote.disciplina === 'string' && rawQuote.disciplina.trim()
+          ? rawQuote.disciplina.trim()
+          : 'Física y Química',
+    },
+    orientaciones,
+    generadoEnCapitulo: gameState.capituloActual,
+    actualizadoEl: getTodayIsoDate(),
   };
 }
 

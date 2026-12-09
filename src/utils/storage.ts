@@ -1,14 +1,18 @@
 import type {
   ActiveMissionSession,
+  ActiveTrainingSession,
   FichaBitacora,
   GameState,
   HistorialCapitulo,
   RamaCientifica,
   TipoBitacora,
+  TutorPlan,
 } from '../types.ts';
 
 const STATE_STORAGE_KEY = 'fcq_field_protocol_state_v1';
 const SESSION_STORAGE_KEY = 'fcq_field_protocol_active_session_v1';
+const TRAINING_SESSION_STORAGE_KEY = 'fcq_field_protocol_training_session_v1';
+const TUTOR_PLAN_STORAGE_KEY = 'fcq_field_protocol_tutor_plan_v1';
 
 export const CHAPTERS_PER_RANK = 3;
 
@@ -25,12 +29,19 @@ export interface RankProgress {
   rangoActual: string;
   siguienteRango: string | null;
   capitulosCompletados: number;
+  entrenamientosCompletados: number;
+  totalProgreso: number;
   faltanParaAscenso: number;
   progresoEnTramo: number;
 }
 
-export function getRankProgress(completedChaptersCount: number): RankProgress {
-  const count = Math.max(0, Math.floor(completedChaptersCount));
+export function getRankProgress(
+  completedChaptersCount: number,
+  completedTrainingsCount = 0,
+): RankProgress {
+  const chapters = Math.max(0, Math.floor(completedChaptersCount));
+  const trainings = Math.max(0, Math.floor(completedTrainingsCount));
+  const count = chapters + trainings;
   const rankIndex = Math.min(Math.floor(count / CHAPTERS_PER_RANK), RESEARCHER_RANKS.length - 1);
   const rangoActual = RESEARCHER_RANKS[rankIndex];
   const isMaxRank = rankIndex === RESEARCHER_RANKS.length - 1;
@@ -41,7 +52,9 @@ export function getRankProgress(completedChaptersCount: number): RankProgress {
   return {
     rangoActual,
     siguienteRango,
-    capitulosCompletados: count,
+    capitulosCompletados: chapters,
+    entrenamientosCompletados: trainings,
+    totalProgreso: count,
     faltanParaAscenso,
     progresoEnTramo,
   };
@@ -55,12 +68,14 @@ export function createInitialGameState(): GameState {
     capituloActual: 1,
     rangoInvestigador: RESEARCHER_RANKS[0],
     resumenHistoria: INITIAL_STORY_SUMMARY,
+    ultimoCapituloResumen: INITIAL_STORY_SUMMARY,
+    entrenamientosCompletados: 0,
     historialCapitulos: [],
     bitacora: [],
   };
 }
 
-const VALID_BRANCHES: RamaCientifica[] = ['Química', 'Física', 'Biología'];
+const VALID_BRANCHES: RamaCientifica[] = ['Química', 'Física', 'Biología', 'Matemáticas'];
 const VALID_TYPES: TipoBitacora[] = ['Fórmula', 'Molécula', 'Elemento', 'Ley/Concepto'];
 
 function isValidBranch(value: unknown): value is RamaCientifica {
@@ -157,12 +172,36 @@ export function validateAndNormalizeGameState(raw: unknown): GameState {
     };
   });
 
-  const { rangoActual } = getRankProgress(historialCapitulos.length);
+  const entrenamientosCompletados =
+    typeof data.entrenamientosCompletados === 'number' &&
+    Number.isInteger(data.entrenamientosCompletados) &&
+    data.entrenamientosCompletados >= 0
+      ? data.entrenamientosCompletados
+      : 0;
+
+  if (
+    data.entrenamientosCompletados !== undefined &&
+    (typeof data.entrenamientosCompletados !== 'number' ||
+      !Number.isInteger(data.entrenamientosCompletados) ||
+      data.entrenamientosCompletados < 0)
+  ) {
+    throw new Error('El campo "entrenamientosCompletados" debe ser un entero mayor o igual a 0.');
+  }
+
+  const sanitizedSummary = sanitizeLegacyRoleText(data.resumenHistoria.trim());
+  const ultimoCapituloResumen =
+    typeof data.ultimoCapituloResumen === 'string' && data.ultimoCapituloResumen.trim()
+      ? sanitizeLegacyRoleText(data.ultimoCapituloResumen.trim())
+      : sanitizedSummary;
+
+  const { rangoActual } = getRankProgress(historialCapitulos.length, entrenamientosCompletados);
 
   return {
     capituloActual: data.capituloActual,
     rangoInvestigador: rangoActual,
-    resumenHistoria: sanitizeLegacyRoleText(data.resumenHistoria.trim()),
+    resumenHistoria: sanitizedSummary,
+    ultimoCapituloResumen,
+    entrenamientosCompletados,
     historialCapitulos,
     bitacora,
   };
@@ -268,6 +307,70 @@ export function saveActiveMissionSession(session: ActiveMissionSession | null): 
       localStorage.removeItem(SESSION_STORAGE_KEY);
     } else {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadActiveTrainingSession(): ActiveTrainingSession | null {
+  try {
+    const raw = localStorage.getItem(TRAINING_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveTrainingSession;
+    if (!parsed || !parsed.mission || !parsed.mission.tituloMision || !parsed.mission.ejercicioInteractivo) {
+      localStorage.removeItem(TRAINING_SESSION_STORAGE_KEY);
+      return null;
+    }
+    if (!parsed.respuestaInteractiva) {
+      parsed.respuestaInteractiva = createDefaultRespuestaInteractiva(
+        parsed.mission.ejercicioInteractivo.atomosPaleta,
+      );
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveTrainingSession(session: ActiveTrainingSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(TRAINING_SESSION_STORAGE_KEY);
+    } else {
+      localStorage.setItem(TRAINING_SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadTutorPlan(): TutorPlan | null {
+  try {
+    const raw = localStorage.getItem(TUTOR_PLAN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TutorPlan;
+    if (
+      !parsed ||
+      typeof parsed.diagnosticoGeneral !== 'string' ||
+      !Array.isArray(parsed.orientaciones) ||
+      parsed.orientaciones.length === 0
+    ) {
+      localStorage.removeItem(TUTOR_PLAN_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveTutorPlan(plan: TutorPlan | null): void {
+  try {
+    if (!plan) {
+      localStorage.removeItem(TUTOR_PLAN_STORAGE_KEY);
+    } else {
+      localStorage.setItem(TUTOR_PLAN_STORAGE_KEY, JSON.stringify(plan));
     }
   } catch {
     // Ignore storage quota errors gracefully

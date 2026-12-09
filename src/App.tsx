@@ -2,26 +2,37 @@ import { useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { BitacoraView } from './components/BitacoraView.tsx';
+import { EntrenamientoView } from './components/EntrenamientoView.tsx';
 import { HistorialView } from './components/HistorialView.tsx';
 import { LabBackdrop } from './components/LabBackdrop.tsx';
 import { MissionView } from './components/MissionView.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
+import { TutorView } from './components/TutorView.tsx';
 import type {
   ActiveMissionSession,
+  ActiveTrainingSession,
   AppView,
   FichaBitacora,
   GameState,
+  GeneratedMission,
   RamaCientifica,
+  TipoBitacora,
+  TutorPlan,
 } from './types.ts';
 import {
+  createDefaultRespuestaInteractiva,
   createInitialGameState,
   exportGameStateToFile,
   getRankProgress,
   getTodayIsoDate,
   loadActiveMissionSession,
+  loadActiveTrainingSession,
   loadGameState,
+  loadTutorPlan,
   saveActiveMissionSession,
+  saveActiveTrainingSession,
   saveGameState,
+  saveTutorPlan,
   validateAndNormalizeGameState,
 } from './utils/storage.ts';
 
@@ -30,6 +41,10 @@ export default function App() {
   const [activeSession, setActiveSession] = useState<ActiveMissionSession | null>(() =>
     loadActiveMissionSession(),
   );
+  const [activeTraining, setActiveTraining] = useState<ActiveTrainingSession | null>(() =>
+    loadActiveTrainingSession(),
+  );
+  const [tutorPlan, setTutorPlan] = useState<TutorPlan | null>(() => loadTutorPlan());
   const [activeView, setActiveView] = useState<AppView>('mision');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{
@@ -45,7 +60,23 @@ export default function App() {
     saveActiveMissionSession(activeSession);
   }, [activeSession]);
 
-  const rankProgress = getRankProgress(gameState.historialCapitulos.length);
+  useEffect(() => {
+    saveActiveTrainingSession(activeTraining);
+  }, [activeTraining]);
+
+  useEffect(() => {
+    saveTutorPlan(tutorPlan);
+  }, [tutorPlan]);
+
+  const rankProgress = getRankProgress(
+    gameState.historialCapitulos.length,
+    gameState.entrenamientosCompletados,
+  );
+
+  const ultimoCapituloInfo =
+    gameState.historialCapitulos.length > 0
+      ? gameState.historialCapitulos[gameState.historialCapitulos.length - 1]
+      : null;
 
   const handleExportJson = () => {
     exportGameStateToFile(gameState);
@@ -62,6 +93,7 @@ export default function App() {
       const normalized = validateAndNormalizeGameState(parsed);
       setGameState(normalized);
       setActiveSession(null);
+      setTutorPlan(null);
       setImportFeedback({
         type: 'success',
         message: `Partida restaurada (capítulo ${normalized.capituloActual}, ${normalized.bitacora.length} fichas).`,
@@ -77,15 +109,27 @@ export default function App() {
     }
   };
 
+  const handleSaveRawJsonState = (normalized: GameState) => {
+    setGameState(normalized);
+    setActiveSession(null);
+    setTutorPlan(null);
+    setImportFeedback({
+      type: 'success',
+      message: `Cambios JSON guardados (capítulo ${normalized.capituloActual}, ${normalized.bitacora.length} fichas).`,
+    });
+  };
+
   const handleChapterCompleted = ({
     tema,
     rama,
     nuevoResumenHistoria,
+    resumenUltimoCapitulo,
     nuevasFichas,
   }: {
     tema: string;
     rama: RamaCientifica;
     nuevoResumenHistoria: string;
+    resumenUltimoCapitulo: string;
     nuevasFichas: FichaBitacora[];
   }) => {
     setGameState((prev) => {
@@ -98,21 +142,80 @@ export default function App() {
           fecha: getTodayIsoDate(),
         },
       ];
-      const { rangoActual } = getRankProgress(updatedHistory.length);
+      const { rangoActual } = getRankProgress(
+        updatedHistory.length,
+        prev.entrenamientosCompletados,
+      );
       return {
+        ...prev,
         capituloActual: prev.capituloActual + 1,
         rangoInvestigador: rangoActual,
         resumenHistoria: nuevoResumenHistoria,
+        ultimoCapituloResumen: resumenUltimoCapitulo,
         historialCapitulos: updatedHistory,
         bitacora: [...prev.bitacora, ...nuevasFichas],
       };
     });
   };
 
+  const handleTrainingCompleted = () => {
+    setGameState((prev) => {
+      const nextTrainings = prev.entrenamientosCompletados + 1;
+      const { rangoActual } = getRankProgress(prev.historialCapitulos.length, nextTrainings);
+      return {
+        ...prev,
+        entrenamientosCompletados: nextTrainings,
+        rangoInvestigador: rangoActual,
+      };
+    });
+  };
+
+  const handleUpdateChapterCategory = (
+    indexToUpdate: number,
+    nextRama: RamaCientifica,
+    syncFichas = false,
+  ) => {
+    setGameState((prev) => {
+      const targetChapter = prev.historialCapitulos[indexToUpdate];
+      if (!targetChapter) return prev;
+
+      const updatedHistory = prev.historialCapitulos.map((item, idx) =>
+        idx === indexToUpdate ? { ...item, rama: nextRama } : item,
+      );
+
+      const updatedBitacora = syncFichas
+        ? prev.bitacora.map((ficha) =>
+            ficha.capitulo === targetChapter.capitulo ? { ...ficha, rama: nextRama } : ficha,
+          )
+        : prev.bitacora;
+
+      return {
+        ...prev,
+        historialCapitulos: updatedHistory,
+        bitacora: updatedBitacora,
+      };
+    });
+  };
+
+  const handleUpdateActiveChapterBranch = (capitulo: number, nextRama: RamaCientifica) => {
+    setGameState((prev) => ({
+      ...prev,
+      historialCapitulos: prev.historialCapitulos.map((item) =>
+        item.capitulo === capitulo ? { ...item, rama: nextRama } : item,
+      ),
+      bitacora: prev.bitacora.map((ficha) =>
+        ficha.capitulo === capitulo ? { ...ficha, rama: nextRama } : ficha,
+      ),
+    }));
+  };
+
   const handleDeleteHistoryChapter = (indexToRemove: number) => {
     setGameState((prev) => {
       const updatedHistory = prev.historialCapitulos.filter((_, idx) => idx !== indexToRemove);
-      const { rangoActual } = getRankProgress(updatedHistory.length);
+      const { rangoActual } = getRankProgress(
+        updatedHistory.length,
+        prev.entrenamientosCompletados,
+      );
       const highestCompleted = updatedHistory.reduce(
         (max, item) => Math.max(max, item.capitulo),
         0,
@@ -133,6 +236,19 @@ export default function App() {
     }));
   };
 
+  const handleUpdateBitacoraCategory = (
+    id: string,
+    nextRama: RamaCientifica,
+    nextTipo: TipoBitacora,
+  ) => {
+    setGameState((prev) => ({
+      ...prev,
+      bitacora: prev.bitacora.map((entry) =>
+        entry.id === id ? { ...entry, rama: nextRama, tipo: nextTipo } : entry,
+      ),
+    }));
+  };
+
   const handleDeleteBitacoraEntry = (id: string) => {
     setGameState((prev) => ({
       ...prev,
@@ -140,9 +256,24 @@ export default function App() {
     }));
   };
 
+  const handleStartSuggestedChapter = (mission: GeneratedMission) => {
+    setActiveSession({
+      mission,
+      intentoUsuario: '',
+      respuestaInteractiva: createDefaultRespuestaInteractiva(
+        mission.ejercicioInteractivo.atomosPaleta,
+      ),
+      lastFeedback: null,
+      completedChapter: false,
+    });
+    setActiveView('mision');
+  };
+
   const handleResetGame = () => {
     setGameState(createInitialGameState());
     setActiveSession(null);
+    setActiveTraining(null);
+    setTutorPlan(null);
     setActiveView('mision');
     setImportFeedback({
       type: 'success',
@@ -202,10 +333,37 @@ export default function App() {
                   <MissionView
                     capituloActual={gameState.capituloActual}
                     resumenHistoria={gameState.resumenHistoria}
+                    ultimoCapituloResumen={gameState.ultimoCapituloResumen}
+                    ultimoCapituloInfo={ultimoCapituloInfo}
                     activeSession={activeSession}
                     onSessionChange={setActiveSession}
                     onChapterCompleted={handleChapterCompleted}
+                    onUpdateActiveChapterBranch={handleUpdateActiveChapterBranch}
                     onOpenBitacora={() => setActiveView('bitacora')}
+                  />
+                )}
+
+                {activeView === 'entrenamiento' && (
+                  <EntrenamientoView
+                    bitacora={gameState.bitacora}
+                    historialCapitulos={gameState.historialCapitulos}
+                    resumenHistoria={gameState.resumenHistoria}
+                    entrenamientosCompletados={gameState.entrenamientosCompletados}
+                    activeTraining={activeTraining}
+                    onTrainingChange={setActiveTraining}
+                    onTrainingCompleted={handleTrainingCompleted}
+                    onGoToMission={() => setActiveView('mision')}
+                  />
+                )}
+
+                {activeView === 'tutor' && (
+                  <TutorView
+                    gameState={gameState}
+                    tutorPlan={tutorPlan}
+                    onTutorPlanChange={setTutorPlan}
+                    hasUnfinishedMission={Boolean(activeSession && !activeSession.completedChapter)}
+                    unfinishedChapterNumber={activeSession?.mission.capitulo}
+                    onStartSuggestedChapter={handleStartSuggestedChapter}
                   />
                 )}
 
@@ -214,6 +372,7 @@ export default function App() {
                     bitacora={gameState.bitacora}
                     capituloActual={gameState.capituloActual}
                     onAddManualEntry={handleAddManualBitacora}
+                    onUpdateEntryCategory={handleUpdateBitacoraCategory}
                     onDeleteEntry={handleDeleteBitacoraEntry}
                   />
                 )}
@@ -223,6 +382,8 @@ export default function App() {
                     gameState={gameState}
                     onExportJson={handleExportJson}
                     onImportJsonFile={handleImportJsonFile}
+                    onSaveJsonState={handleSaveRawJsonState}
+                    onUpdateChapterCategory={handleUpdateChapterCategory}
                     onDeleteChapter={handleDeleteHistoryChapter}
                     onResetGame={handleResetGame}
                   />

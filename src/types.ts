@@ -1,4 +1,4 @@
-export type RamaCientifica = 'Química' | 'Física' | 'Biología';
+export type RamaCientifica = 'Química' | 'Física' | 'Biología' | 'Matemáticas';
 
 export type TipoBitacora = 'Fórmula' | 'Molécula' | 'Elemento' | 'Ley/Concepto';
 
@@ -24,6 +24,8 @@ export interface GameState {
   capituloActual: number;
   rangoInvestigador: string;
   resumenHistoria: string;
+  ultimoCapituloResumen: string;
+  entrenamientosCompletados: number;
   historialCapitulos: HistorialCapitulo[];
   bitacora: FichaBitacora[];
 }
@@ -101,6 +103,7 @@ export interface EvaluationAttemptFeedback {
   narrativaResultado: string;
   pistaSocratica: string;
   nuevoResumenHistoria: string;
+  resumenUltimoCapitulo: string;
   nuevasFichas: FichaBitacora[];
 }
 
@@ -112,7 +115,40 @@ export interface ActiveMissionSession {
   completedChapter: boolean;
 }
 
-export type AppView = 'mision' | 'bitacora' | 'historial';
+export type TrainingSourceKind = 'ficha' | 'capitulo';
+
+export interface ActiveTrainingSession {
+  sourceKind: TrainingSourceKind;
+  sourceLabel: string;
+  mission: GeneratedMission;
+  intentoUsuario: string;
+  respuestaInteractiva: RespuestaInteractiva;
+  lastFeedback: EvaluationAttemptFeedback | null;
+  completedTraining: boolean;
+}
+
+export type AppView = 'mision' | 'entrenamiento' | 'tutor' | 'bitacora' | 'historial';
+
+export interface TutorQuote {
+  texto: string;
+  autor: string;
+  disciplina: string;
+}
+
+export interface TutorDisciplineAdvice {
+  rama: RamaCientifica;
+  temaSugerido: string;
+  consejoRuta: string;
+  porQueAhora: string;
+}
+
+export interface TutorPlan {
+  diagnosticoGeneral: string;
+  fraseMotivacional: TutorQuote;
+  orientaciones: TutorDisciplineAdvice[];
+  generadoEnCapitulo: number;
+  actualizadoEl: string;
+}
 
 export interface DesktopUpdateStatus {
   state:

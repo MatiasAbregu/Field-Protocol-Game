@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Atom, Dna, FlaskConical, Plus, Search, Trash2, X } from 'lucide-react';
+import { Atom, Check, Dna, FlaskConical, Pencil, Plus, Search, Sigma, Trash2, X } from 'lucide-react';
 import type { FichaBitacora, RamaCientifica, TipoBitacora } from '../types.ts';
 import { generateUuid } from '../utils/storage.ts';
 import { DisciplineMotif, PlateCorners, extractSpecimenSymbol } from './SpecimenPlate.tsx';
@@ -8,10 +8,17 @@ interface BitacoraViewProps {
   bitacora: FichaBitacora[];
   capituloActual: number;
   onAddManualEntry: (ficha: FichaBitacora) => void;
+  onUpdateEntryCategory: (id: string, nextRama: RamaCientifica, nextTipo: TipoBitacora) => void;
   onDeleteEntry: (id: string) => void;
 }
 
-const BRANCH_FILTERS: ('Todas' | RamaCientifica)[] = ['Todas', 'Química', 'Física', 'Biología'];
+const BRANCH_FILTERS: ('Todas' | RamaCientifica)[] = [
+  'Todas',
+  'Química',
+  'Física',
+  'Biología',
+  'Matemáticas',
+];
 const TYPE_FILTERS: ('Todos' | TipoBitacora)[] = ['Todos', 'Fórmula', 'Molécula', 'Elemento', 'Ley/Concepto'];
 
 const BRANCH_STYLE: Record<
@@ -49,18 +56,28 @@ const BRANCH_STYLE: Record<
     motif: 'text-amber-400',
     formulaText: 'text-amber-200',
   },
+  Matemáticas: {
+    text: 'text-violet-400',
+    corner: 'text-violet-400/50',
+    topGlow: 'from-transparent via-violet-400/55 to-transparent',
+    crestBg: 'bg-violet-950/35 border-violet-500/30 text-violet-200',
+    motif: 'text-violet-400',
+    formulaText: 'text-violet-200',
+  },
 };
 
 const BRANCH_ICON: Record<RamaCientifica, React.ComponentType<{ className?: string }>> = {
   Química: FlaskConical,
   Física: Atom,
   Biología: Dna,
+  Matemáticas: Sigma,
 };
 
 export function BitacoraView({
   bitacora,
   capituloActual,
   onAddManualEntry,
+  onUpdateEntryCategory,
   onDeleteEntry,
 }: BitacoraViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,6 +93,9 @@ export function BitacoraView({
   const [manualUso, setManualUso] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editRama, setEditRama] = useState<RamaCientifica>('Química');
+  const [editTipo, setEditTipo] = useState<TipoBitacora>('Ley/Concepto');
 
   const filteredEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -167,6 +187,7 @@ export function BitacoraView({
                 <option value="Química">Química</option>
                 <option value="Física">Física</option>
                 <option value="Biología">Biología</option>
+                <option value="Matemáticas">Matemáticas</option>
               </select>
             </div>
             <div className="space-y-1.5">
@@ -379,37 +400,120 @@ export function BitacoraView({
                     </div>
                   </div>
 
-                  {pendingDeleteId === ficha.id ? (
-                    <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
+                    {pendingDeleteId === ficha.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteEntry(ficha.id);
+                            setPendingDeleteId(null);
+                          }}
+                          className="px-2.5 py-1 rounded text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                        >
+                          Eliminar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2.5 py-1 rounded text-xs bg-[#15202e] hover:bg-[#1e2d40] text-slate-300"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingEntryId === ficha.id) {
+                              setEditingEntryId(null);
+                            } else {
+                              setEditingEntryId(ficha.id);
+                              setEditRama(ficha.rama);
+                              setEditTipo(ficha.tipo);
+                              setPendingDeleteId(null);
+                            }
+                          }}
+                          className={`p-1.5 rounded-md transition-colors shrink-0 ${
+                            editingEntryId === ficha.id
+                              ? 'text-teal-300 bg-[#15202e]'
+                              : 'text-slate-500 hover:text-teal-300 hover:bg-[#15202e]'
+                          }`}
+                          aria-label={`Cambiar categoría de ${ficha.nombre}`}
+                          title="Cambiar categoría"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingDeleteId(ficha.id);
+                            setEditingEntryId(null);
+                          }}
+                          className="p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-[#15202e] transition-colors shrink-0"
+                          aria-label={`Eliminar ${ficha.nombre}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {editingEntryId === ficha.id && (
+                  <div className="px-6 py-3 bg-[#08101a] border-t border-[#172433] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor={`edit-rama-${ficha.id}`} className="text-xs text-slate-400">
+                        Categoría:
+                      </label>
+                      <select
+                        id={`edit-rama-${ficha.id}`}
+                        value={editRama}
+                        onChange={(e) => setEditRama(e.target.value as RamaCientifica)}
+                        className="rounded bg-[#060a10] border border-[#1d2b3a] px-2.5 py-1 text-xs text-slate-100 focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="Química">Química</option>
+                        <option value="Física">Física</option>
+                        <option value="Biología">Biología</option>
+                        <option value="Matemáticas">Matemáticas</option>
+                      </select>
+
+                      <select
+                        aria-label={`Tipo de ficha para ${ficha.nombre}`}
+                        value={editTipo}
+                        onChange={(e) => setEditTipo(e.target.value as TipoBitacora)}
+                        className="rounded bg-[#060a10] border border-[#1d2b3a] px-2.5 py-1 text-xs text-slate-100 focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="Fórmula">Fórmula</option>
+                        <option value="Molécula">Molécula</option>
+                        <option value="Elemento">Elemento</option>
+                        <option value="Ley/Concepto">Ley/Concepto</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          onDeleteEntry(ficha.id);
-                          setPendingDeleteId(null);
+                          onUpdateEntryCategory(ficha.id, editRama, editTipo);
+                          setEditingEntryId(null);
                         }}
-                        className="px-2.5 py-1 rounded text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors"
                       >
-                        Eliminar
+                        <Check className="h-3 w-3" />
+                        <span>Guardar</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPendingDeleteId(null)}
+                        onClick={() => setEditingEntryId(null)}
                         className="px-2.5 py-1 rounded text-xs bg-[#15202e] hover:bg-[#1e2d40] text-slate-300"
                       >
-                        No
+                        Cancelar
                       </button>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteId(ficha.id)}
-                      className="p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-[#15202e] transition-colors shrink-0"
-                      aria-label={`Eliminar ${ficha.nombre}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 <div className="relative bg-[#060a10]/90 border-y border-[#172433] px-6 py-4 lab-ruler-ticks overflow-hidden">
                   <div

@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Atom,
   Award,
+  Compass,
   Download,
   FlaskConical,
   RefreshCw,
+  Target,
   TestTube2,
   Upload,
   X,
@@ -28,6 +30,8 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'mision', label: 'Misión activa', icon: FlaskConical },
+  { id: 'entrenamiento', label: 'Campo de entrenamiento', icon: Target },
+  { id: 'tutor', label: 'Tutor', icon: Compass },
   { id: 'bitacora', label: 'Bitácora científica', icon: Atom },
   { id: 'historial', label: 'Historial y datos JSON', icon: TestTube2 },
 ];
@@ -163,13 +167,18 @@ export function Sidebar({
                   <span className="font-mono tabular-nums text-slate-200">
                     {rankProgress.faltanParaAscenso}
                   </span>{' '}
-                  capítulo{rankProgress.faltanParaAscenso === 1 ? '' : 's'} para{' '}
+                  avance{rankProgress.faltanParaAscenso === 1 ? '' : 's'} para{' '}
                   <span className="text-slate-300">{rankProgress.siguienteRango}</span>
                 </>
               ) : (
                 'Rango máximo de investigación alcanzado'
               )}
             </p>
+            {rankProgress.entrenamientosCompletados > 0 && (
+              <p className="text-[11px] font-mono tabular-nums text-slate-400">
+                Prácticas completadas: {rankProgress.entrenamientosCompletados}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

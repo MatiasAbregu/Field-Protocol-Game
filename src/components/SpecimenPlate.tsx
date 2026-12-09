@@ -76,6 +76,23 @@ export function DisciplineMotif({ rama, className = 'w-20 h-20' }: DisciplineMot
     );
   }
 
+  if (rama === 'Matemáticas') {
+    return (
+      <svg viewBox="0 0 80 80" fill="none" aria-hidden="true" className={className}>
+        <line x1="14" y1="62" x2="68" y2="62" stroke="currentColor" strokeWidth="1.15" />
+        <line x1="20" y1="12" x2="20" y2="68" stroke="currentColor" strokeWidth="1.15" />
+        <path
+          d="M20 56 C30 56, 36 20, 48 22 C58 24, 60 44, 68 18"
+          stroke="currentColor"
+          strokeWidth="1.35"
+        />
+        <line x1="34" y1="26" x2="34" y2="62" stroke="currentColor" strokeWidth="0.9" strokeDasharray="2.5 2.5" />
+        <line x1="54" y1="27" x2="54" y2="62" stroke="currentColor" strokeWidth="0.9" strokeDasharray="2.5 2.5" />
+        <circle cx="48" cy="22" r="2.6" fill="currentColor" />
+      </svg>
+    );
+  }
+
   return (
     <svg viewBox="0 0 80 80" fill="none" aria-hidden="true" className={className}>
       <path
@@ -95,6 +112,62 @@ export function DisciplineMotif({ rama, className = 'w-20 h-20' }: DisciplineMot
       <circle cx="40" cy="40" r="2.6" fill="currentColor" />
     </svg>
   );
+}
+
+export interface LabSceneAsset {
+  src: string;
+  alt: string;
+  caption: string;
+  rama?: RamaCientifica;
+}
+
+export const LAB_SCENES: LabSceneAsset[] = [
+  {
+    src: '/src/assets/images/lab_chemistry_titration_1796796556641.jpg',
+    alt: 'Mesada de química analítica con bureta de titulación, matraces y medidor de pH',
+    caption: 'Banco de titulación y análisis químico',
+    rama: 'Química',
+  },
+  {
+    src: '/src/assets/images/lab_physics_optics_1796796557437.jpg',
+    alt: 'Mesa de física óptica con prisma de refracción, láser cian y osciloscopio',
+    caption: 'Óptica, metrología y osciloscopio',
+    rama: 'Física',
+  },
+  {
+    src: '/src/assets/images/lab_biology_microscopy_1796796557537.jpg',
+    alt: 'Estación de biología con microscopio binocular, placas de Petri y muestras serranas',
+    caption: 'Microscopía y muestras biológicas',
+    rama: 'Biología',
+  },
+  {
+    src: '/src/assets/images/lab_mathematics_modeling_1796796559129.jpg',
+    alt: 'Escritorio de modelado matemático con pizarra de cálculo, brújula y cuaderno cuadriculado',
+    caption: 'Modelado y cálculo analítico',
+    rama: 'Matemáticas',
+  },
+  {
+    src: '/src/assets/images/lab_workbench_cordoba_1796715468777.jpg',
+    alt: 'Mesada principal de laboratorio en las Sierras de Córdoba con material volumétrico',
+    caption: 'Mesada central de la estación',
+  },
+  {
+    src: '/src/assets/images/field_station_cordoba_1796712353357.jpg',
+    alt: 'Estación de campo científica aislada en las Sierras de Córdoba al anochecer',
+    caption: 'Estación de campo · Sierras de Córdoba',
+  },
+];
+
+export function getSceneIndexForChapter(rama: RamaCientifica, chapterSeed: number): number {
+  const branchMatchingIndices = LAB_SCENES.map((scene, idx) =>
+    scene.rama === rama ? idx : -1,
+  ).filter((idx) => idx >= 0);
+
+  if (chapterSeed <= 1 && branchMatchingIndices.length > 0) {
+    return branchMatchingIndices[0];
+  }
+  const pool = [...branchMatchingIndices, 4, 5];
+  return pool[Math.abs(chapterSeed) % pool.length];
 }
 
 export function extractSpecimenSymbol(expresion: string, nombre: string, tipo: TipoBitacora): string {

@@ -9,7 +9,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const VALID_BRANCHES = new Set(['Química', 'Física', 'Biología']);
+const VALID_BRANCHES = new Set(['Química', 'Física', 'Biología', 'Matemáticas']);
 const VALID_CARD_TYPES = new Set(['Fórmula', 'Molécula', 'Elemento', 'Ley/Concepto']);
 const VALID_EXERCISE_TYPES = new Set([
   'opcion_multiple',
@@ -144,9 +144,22 @@ async function startServer() {
       const tema = asTrimmedString(body.tema, 200);
       const resumenHistoria = asTrimmedString(body.resumenHistoria, 4000);
       const capituloActual = Number(body.capituloActual);
+      const modeRaw = asTrimmedString(body.mode, 40);
+      const mode =
+        modeRaw === 'entrenamiento_ficha' || modeRaw === 'entrenamiento_capitulo'
+          ? modeRaw
+          : 'campana';
+      const ctx = (body.contextoEntrenamiento && typeof body.contextoEntrenamiento === 'object'
+        ? body.contextoEntrenamiento
+        : {}) as Record<string, unknown>;
+      const fichaNombre = asTrimmedString(ctx.fichaNombre, 200);
+      const fichaExpresion = asTrimmedString(ctx.fichaExpresion, 300);
+      const fichaExplicacion = asTrimmedString(ctx.fichaExplicacion, 1000);
+      const temaPrevio = asTrimmedString(ctx.temaPrevio, 200);
+      const capituloPrevio = Number(ctx.capituloPrevio);
 
       if (!VALID_BRANCHES.has(rama)) {
-        res.status(400).json({ error: 'Seleccioná una disciplina válida: Química, Física o Biología.' });
+        res.status(400).json({ error: 'Seleccioná una disciplina válida: Química, Física, Biología o Matemáticas.' });
         return;
       }
       if (tema.length < 3) {
@@ -160,38 +173,61 @@ async function startServer() {
 
       const ai = getAiClient();
 
+      const trainingRules =
+        mode === 'entrenamiento_ficha'
+          ? [
+              '',
+              'MODO CAMPO DE ENTRENAMIENTO (PRÁCTICA DESDE FICHA DE BITÁCORA):',
+              '- Este ejercicio es una práctica focalizada de refuerzo (no avanza la campaña ni otorga nuevas fichas).',
+              `- Diseñá un escenario aplicado inédito que gire específicamente alrededor del concepto/fórmula "${fichaNombre || tema}" (${fichaExpresion || 'ver descripción'}).`,
+              fichaExplicacion ? `- Referencia de la ficha elegida: ${fichaExplicacion}` : '',
+              '- En guiaBriefing incluí un repaso sintético y directo de cómo aplicar esta ficha sin resolver el ejercicio actual.',
+            ].filter(Boolean)
+          : mode === 'entrenamiento_capitulo'
+            ? [
+                '',
+                'MODO CAMPO DE ENTRENAMIENTO (NUEVO EJERCICIO DE CAPÍTULO PREVIO):',
+                `- Este ejercicio pertenece al entrenamiento libre sobre el capítulo ${Number.isInteger(capituloPrevio) ? capituloPrevio : capituloActual} ("${temaPrevio || tema}").`,
+                '- Generá un PROBLEMA DISTINTO y alternativo al ejercicio original de ese capítulo: cambiá situación de campo, datos numéricos, enfoque o formato interactivo manteniendo rigor universitario.',
+                '- No agregues ni menciones recompensas en bitácora.',
+              ]
+            : [];
+
       const systemInstruction = [
-        'Sos el diseñador científico de Field Protocol // 8, una plataforma de entrenamiento de rigor universitario (ingreso y primer año de Ciencias Químicas) ambientada en una estación de campo aislada en las Sierras de Córdoba, Argentina.',
+        'Sos el diseñador científico de Field Protocol // 8, una plataforma de entrenamiento de rigor universitario (ingreso y primer año de Ciencias Químicas, Física, Biología y Matemáticas) ambientada en una estación de campo aislada en las Sierras de Córdoba, Argentina.',
         'El jugador asume el rol de investigador científico en campo. Tenés PROHIBIDO usar la palabra "perito".',
         'Escribí en español rioplatense natural ("vos", "debés", "calculá", "analizá") con ortografía, puntuación y tildes impecables.',
         'REGLA DE ESTILO: No uses mayúsculas iniciales en cada palabra (nada de Title Case). Usá mayúscula solo al inicio de oración, en nombres propios o en siglas y símbolos científicos.',
         '',
         'REGLAS CIENTÍFICAS Y DE ENFOQUE:',
-        '1. Basate en fuentes científicas rigurosas de nivel universitario para la disciplina y el título exacto del tema pedido, manteniéndote enfocado en ese tema sin irte por las ramas ni mezclar unidades ajenas.',
+        '1. Basate en fuentes científicas rigurosas de nivel universitario para la disciplina y el título exacto del tema pedido, manteniéndote enfocado en ese tema sin irte por las ramas ni mezclar unidades ajenas. Si la disciplina es Matemáticas, trabajá rigor matemático (álgebra, funciones, cálculo diferencial/integral, trigonometría, geometría analítica, álgebra lineal o probabilidad/estadística) aplicado a la estación científica.',
         '2. En guiaBriefing redactá tres apartados claros, breves, bien separados en párrafos cortos y fáciles de digerir:',
         '   - tecnicismo: definición precisa, conceptos clave, variables, ecuaciones, enlaces o nomenclatura del tema, explicados con claridad y sin tecnicismos vacíos.',
         '   - naturalidad: traducción simple y directa de qué significa este fenómeno o concepto en palabras cotidianas, sin jerga innecesaria.',
         '   - ejemplosVidaReal: dos o tres situaciones concretas y reales donde esto ocurre o se aplica en el día a día.',
         '3. NO des pistas, NO despejes las ecuaciones del problema ni adelantes la respuesta en guiaBriefing, escenarioProblema ni ejercicioInteractivo.',
-        '4. En escenarioProblema redactá la continuación narrativa en las Sierras de Córdoba con una situación concreta que exija aplicar exactamente las leyes, fórmulas o conceptos de este tema. Incluí todos los datos y unidades necesarios (y, cuando aporte rigor, 1 dato distractor realista e irrelevante para el cálculo).',
+        '4. En escenarioProblema redactá la situación en las Sierras de Córdoba con un problema concreto que exija aplicar exactamente las leyes, fórmulas o conceptos de este tema. Incluí todos los datos y unidades necesarios (y, cuando aporte rigor, 1 dato distractor realista e irrelevante para el cálculo).',
         '5. En solucionReferencia redactá el desarrollo paso a paso completo, transparente y verificable (datos relevantes vs. distractor, planteo, despeje, unidades, estructura/opción correcta y resultado final exacto) para usarlo en la evaluación.',
         '6. En ejercicioInteractivo elegí el formato interactivo MÁS ADECUADO al tema entre estas cuatro opciones exactas:',
-        '   - "constructor_molecular": OBLIGATORIO si el tema trata sobre estructura de Lewis, regla del octeto, electrones de valencia, enlaces químicos (covalente simple/doble/triple, dativo o iónico), polaridad molecular o formación de moléculas/iones. Cargá atomosPaleta con 5 o 6 símbolos químicos (los necesarios más distractores realistas) y dejá opciones, bloquesFormula y aspectosDesarrollo como [].',
-        '   - "armado_formula": IDEAL cuando el tema requiere balancear ecuaciones químicas, elegir o completar ecuaciones físicas, despejar variables, completar coeficientes estequiométricos, concentraciones, pH o magnitudes con unidades. Cargá bloquesFormula con 2 a 5 bloques ordenados (cada bloque con id corto, etiqueta clara, unidadSugerida si aplica o "" y fichasDisponibles con 3 a 5 opciones mezcladas incluyendo distractores, o [] si es ingreso numérico abierto), y dejá opciones, atomosPaleta y aspectosDesarrollo como [].',
-        '   - "opcion_multiple": IDEAL cuando el problema pide diagnosticar un fenómeno, predecir el sentido de un desplazamiento (equilibrio, ósmosis, acidez, cinética), identificar una especie o elegir un criterio científico comparando alternativas. Cargá exactamente 4 opciones en opciones (id "A", "B", "C", "D" y texto claro sin revelar cuál es correcta), y dejá atomosPaleta, bloquesFormula y aspectosDesarrollo como [].',
-        '   - "desarrollo_libre": IDEAL cuando el tema requiere diseñar un protocolo experimental de laboratorio, explicar un mecanismo biológico/metabólico paso a paso o argumentar un análisis cualitativo complejo. Cargá aspectosDesarrollo con 2 o 3 consignas breves y dejá opciones, atomosPaleta y bloquesFormula como [].',
+        '   - "constructor_molecular": OBLIGATORIO si el tema trata sobre estructura de Lewis, regla del octeto, electrones de valencia, enlaces químicos (covalente simple/doble/triple, dativo o iónico), polaridad molecular o formación de moléculas/iones. No lo uses para Matemáticas. Cargá atomosPaleta con 5 o 6 símbolos químicos (los necesarios más distractores realistas) y dejá opciones, bloquesFormula y aspectosDesarrollo como [].',
+        '   - "armado_formula": IDEAL cuando el tema requiere balancear ecuaciones químicas, elegir o completar ecuaciones físicas/matemáticas, despejar variables, completar coeficientes estequiométricos, derivadas/integrales, concentraciones, pH o magnitudes con unidades. Cargá bloquesFormula con 2 a 5 bloques ordenados (cada bloque con id corto, etiqueta clara, unidadSugerida si aplica o "" y fichasDisponibles con 3 a 5 opciones mezcladas incluyendo distractores, o [] si es ingreso numérico abierto), y dejá opciones, atomosPaleta y aspectosDesarrollo como [].',
+        '   - "opcion_multiple": IDEAL cuando el problema pide diagnosticar un fenómeno, predecir el sentido de un desplazamiento, identificar una propiedad matemática/física o elegir un criterio científico comparando alternativas. Cargá exactamente 4 opciones en opciones (id "A", "B", "C", "D" y texto claro sin revelar cuál es correcta), y dejá atomosPaleta, bloquesFormula y aspectosDesarrollo como [].',
+        '   - "desarrollo_libre": IDEAL cuando el tema requiere diseñar un protocolo experimental de laboratorio, demostrar una proposición matemática o explicar un mecanismo biológico/metabólico paso a paso. Cargá aspectosDesarrollo con 2 o 3 consignas breves y dejá opciones, atomosPaleta y bloquesFormula como [].',
         '7. En ejercicioInteractivo.preguntaGuia redactá la consigna directa para esa pizarra interactiva sin revelar la solución.',
         '8. OBLIGATORIO: Completá todos los campos de texto requeridos con contenido sustancial en español.',
+        ...trainingRules,
       ].join('\n');
 
       const userPrompt = [
-        `Capítulo actual: ${capituloActual}`,
+        mode === 'campana' ? `Capítulo actual: ${capituloActual}` : `Modo: ${mode}`,
         `Disciplina: ${rama}`,
         `Título del tema: ${tema}`,
-        `Resumen narrativo acumulado de la historia:\n${resumenHistoria}`,
+        mode === 'campana' ? `Resumen narrativo acumulado de la historia:\n${resumenHistoria}` : '',
         '',
-        'Generá la misión completa de este capítulo respetando estrictamente el esquema JSON solicitado.',
-      ].join('\n');
+        'Generá la misión completa respetando estrictamente el esquema JSON solicitado.',
+      ]
+        .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+        .join('\n');
 
       let parsedMission: {
         tituloMision: string;
@@ -497,6 +533,7 @@ async function startServer() {
       const resumenInteractivo = asTrimmedString(body.resumenInteractivo, 8000);
       const intentoUsuario = asTrimmedString(body.intentoUsuario, 10000);
       const capituloActual = Number(body.capituloActual);
+      const esEntrenamiento = Boolean(body.esEntrenamiento);
 
       if (!VALID_BRANCHES.has(rama) || !tema || !tituloMision || !escenarioProblema || !solucionReferencia) {
         res.status(400).json({ error: 'Faltan datos de la misión activa para evaluar.' });
@@ -516,33 +553,43 @@ async function startServer() {
       const ai = getAiClient();
 
       const systemInstruction = [
-        'Sos el evaluador socrático e investigador jefe de Field Protocol // 8 (nivel ingreso y primer año universitario en Ciencias Químicas).',
+        'Sos el evaluador socrático e investigador jefe de Field Protocol // 8 (nivel ingreso y primer año universitario).',
         'El jugador es un investigador científico de campo. Tenés PROHIBIDO usar la palabra "perito".',
         'Usá español rioplatense natural, con ortografía, puntuación y tildes impecables. No uses Title Case en títulos ni nombres de fichas (usá mayúscula solo al inicio de oración, nombres propios o símbolos científicos).',
         '',
         'CRITERIOS DE EVALUACIÓN:',
         '1. Evaluá TODO EL CONJUNTO enviado por el jugador: tanto su selección, configuración molecular o bloques armados en la pizarra interactiva COMO su justificación/planteo escrito.',
-        '2. Marcá esCorrecto = true SOLO si la configuración/selección interactiva Y el razonamiento científico (justificación, fórmulas, estequiometría, enlaces, unidades o explicación) son correctos y coherentes entre sí (aceptando equivalencias válidas y redondeo razonable).',
+        '2. Marcá esCorrecto = true SOLO si la configuración/selección interactiva Y el razonamiento científico/matemático (justificación, fórmulas, estequiometría, enlaces, unidades o explicación) son correctos y coherentes entre sí (aceptando equivalencias válidas y redondeo razonable).',
         '3. Si la opción elegida es incorrecta, si la molécula/octeto construido tiene pares o enlaces erróneos, si faltan unidades o valores clave en los bloques, o si la justificación es superficial o errónea, marcá esCorrecto = false.',
         '',
         'COMPORTAMIENTO SI esCorrecto = false:',
         '- Tenés TERMINANTEMENTE PROHIBIDO dar la respuesta correcta, decir cuál opción/átomo/enlace/número es el correcto o despejar la fórmula por el jugador.',
-        '- En narrativaResultado: narrá la consecuencia física, química o biológica realista de esa elección o configuración exacta del jugador en la estación de campo de las Sierras de Córdoba.',
+        '- En narrativaResultado: narrá la consecuencia física, química, matemática o biológica realista de esa elección o configuración exacta del jugador en la estación de campo de las Sierras de Córdoba.',
         '- En pistaSocratica: formulá una pregunta guía o pista conceptual breve para que el jugador detecte por sí mismo el fallo en su selección, armado o razonamiento.',
-        '- Dejá nuevoResumenHistoria como "" y nuevasFichas como [].',
+        '- Dejá nuevoResumenHistoria como "", resumenUltimoCapitulo como "" y nuevasFichas como [].',
         '',
-        'COMPORTAMIENTO SI esCorrecto = true:',
-        '- En narrativaResultado: narrá el éxito de la intervención científica y su impacto inmediato en la estación de campo.',
-        '- En pistaSocratica: dejá "" o un comentario breve validando el método científico aplicado.',
-        '- En nuevoResumenHistoria: redactá una versión actualizada del resumen acumulado de la historia (2 a 4 oraciones en segunda persona) que integre el resumen previo con este nuevo logro para sostener la continuidad narrativa.',
-        '- En nuevasFichas: extraé entre 1 y 3 fichas científicas clave aplicadas en este capítulo. Cada ficha debe tener tipo ("Fórmula", "Molécula", "Elemento" o "Ley/Concepto"), nombre (en formato oración, sin Title Case), expresion (ecuación, fórmula o símbolo), explicacion (clara, explicando cada variable o mecanismo) y usoCotidiano (ejemplo concreto del día a día).',
+        esEntrenamiento
+          ? [
+              'COMPORTAMIENTO SI esCorrecto = true (MODO CAMPO DE ENTRENAMIENTO):',
+              '- En narrativaResultado: narrá la validación exitosa de la práctica y su utilidad técnica en la estación.',
+              '- En pistaSocratica: dejá "" o un comentario breve validando el método aplicado.',
+              '- OBLIGATORIO en entrenamiento: dejá nuevoResumenHistoria como "", resumenUltimoCapitulo como "" y nuevasFichas como [] (no se otorgan fichas en entrenamiento).',
+            ].join('\n')
+          : [
+              'COMPORTAMIENTO SI esCorrecto = true:',
+              '- En narrativaResultado: narrá el éxito de la intervención científica y su impacto inmediato en la estación de campo.',
+              '- En pistaSocratica: dejá "" o un comentario breve validando el método científico aplicado.',
+              '- En resumenUltimoCapitulo: redactá un resumen breve (1 a 2 oraciones claras en segunda persona) enfocado exclusivamente en lo que lograste resolver en ESTE capítulo puntual (sin repetir toda la historia anterior).',
+              '- En nuevoResumenHistoria: redactá una versión actualizada del resumen acumulado de la campaña (2 a 4 oraciones en segunda persona) que integre el resumen previo con este nuevo logro.',
+              '- En nuevasFichas: extraé entre 1 y 3 fichas científicas clave aplicadas en este capítulo. Cada ficha debe tener tipo ("Fórmula", "Molécula", "Elemento" o "Ley/Concepto"), nombre (en formato oración, sin Title Case), expresion (ecuación, fórmula o símbolo), explicacion (clara, explicando cada variable o mecanismo) y usoCotidiano (ejemplo concreto del día a día).',
+            ].join('\n'),
       ].join('\n');
 
       const userPrompt = [
-        `Capítulo: ${capituloActual} | Disciplina: ${rama} | Tema: ${tema}`,
+        `${esEntrenamiento ? 'Práctica de entrenamiento' : `Capítulo: ${capituloActual}`} | Disciplina: ${rama} | Tema: ${tema}`,
         `Título de misión: ${tituloMision}`,
         `Modalidad interactiva: ${tipoEjercicio || 'desarrollo_libre'}`,
-        `Resumen previo de la historia:\n${resumenHistoria}`,
+        !esEntrenamiento ? `Resumen previo de la historia:\n${resumenHistoria}` : '',
         '',
         `Escenario del problema:\n${escenarioProblema}`,
         '',
@@ -552,7 +599,9 @@ async function startServer() {
           ? `Configuración / selección interactiva del jugador:\n"""\n${resumenInteractivo}\n"""\n`
           : '',
         `Justificación y planteo del jugador:\n"""\n${intentoUsuario || '(Sin justificación escrita)'}\n"""`,
-      ].join('\n');
+      ]
+        .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+        .join('\n');
 
       const parsedEvaluation = await callWithRetry(async () => {
         const response = await ai.models.generateContent({
@@ -579,13 +628,20 @@ async function startServer() {
                   description:
                     'Pregunta guía o pista conceptual sin revelar la respuesta (si es incorrecto), o cadena vacía si es correcto.',
                 },
+                resumenUltimoCapitulo: {
+                  type: Type.STRING,
+                  description:
+                    'Resumen breve de 1 a 2 oraciones exclusivamente de este capítulo si es correcto en campaña; vacío en entrenamiento o si es incorrecto.',
+                },
                 nuevoResumenHistoria: {
                   type: Type.STRING,
-                  description: 'Resumen narrativo acumulado actualizado si es correcto; cadena vacía si es incorrecto.',
+                  description:
+                    'Resumen narrativo acumulado actualizado si es correcto en campaña; cadena vacía si es incorrecto o entrenamiento.',
                 },
                 nuevasFichas: {
                   type: Type.ARRAY,
-                  description: 'Entre 1 y 3 fichas científicas desbloqueadas si es correcto; vacío si es incorrecto.',
+                  description:
+                    'Entre 1 y 3 fichas científicas desbloqueadas si es correcto en campaña; vacío en entrenamiento o si es incorrecto.',
                   items: {
                     type: Type.OBJECT,
                     properties: {
@@ -606,6 +662,7 @@ async function startServer() {
                 'esCorrecto',
                 'narrativaResultado',
                 'pistaSocratica',
+                'resumenUltimoCapitulo',
                 'nuevoResumenHistoria',
                 'nuevasFichas',
               ],
@@ -627,8 +684,10 @@ async function startServer() {
           throw new Error('INCOMPLETE_AI_OUTPUT');
         }
 
-        const rawFichas = Array.isArray(parsed.nuevasFichas) ? parsed.nuevasFichas : [];
-        const sanitizedFichas = esCorrecto
+        const rawFichas = !esEntrenamiento && Array.isArray(parsed.nuevasFichas)
+          ? parsed.nuevasFichas
+          : [];
+        const sanitizedFichas = esCorrecto && !esEntrenamiento
           ? rawFichas.slice(0, 3).map((item: Record<string, unknown>) => ({
               tipo: VALID_CARD_TYPES.has(String(item.tipo)) ? String(item.tipo) : 'Ley/Concepto',
               nombre: String(item.nombre ?? '').trim() || 'Concepto científico',
@@ -642,7 +701,10 @@ async function startServer() {
           esCorrecto,
           narrativaResultado,
           pistaSocratica,
-          nuevoResumenHistoria: esCorrecto ? String(parsed.nuevoResumenHistoria ?? '').trim() : '',
+          nuevoResumenHistoria:
+            esCorrecto && !esEntrenamiento ? String(parsed.nuevoResumenHistoria ?? '').trim() : '',
+          resumenUltimoCapitulo:
+            esCorrecto && !esEntrenamiento ? String(parsed.resumenUltimoCapitulo ?? '').trim() : '',
           nuevasFichas: sanitizedFichas,
         };
       });
@@ -652,6 +714,214 @@ async function startServer() {
       if (error instanceof Error && error.message === 'INCOMPLETE_AI_OUTPUT') {
         res.status(502).json({
           error: 'El evaluador devolvió una respuesta incompleta. Volvé a presionar "Ejecutar solución".',
+        });
+        return;
+      }
+      const mapped = mapGeminiError(error);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  app.post('/api/tutor/guide', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const capituloActual = Number(body.capituloActual) || 1;
+      const entrenamientosCompletados = Math.max(0, Number(body.entrenamientosCompletados) || 0);
+      const rangoInvestigador = asTrimmedString(body.rangoInvestigador, 80) || 'Investigador novato';
+      const resumenHistoria = asTrimmedString(body.resumenHistoria, 3000);
+      const historialRaw = Array.isArray(body.historialCapitulos) ? body.historialCapitulos.slice(-24) : [];
+      const bitacoraRaw = Array.isArray(body.bitacora) ? body.bitacora.slice(0, 40) : [];
+
+      const historialText =
+        historialRaw.length > 0
+          ? historialRaw
+              .map((h: Record<string, unknown>) => {
+                const cap = Number(h?.capitulo) || '?';
+                const ramaH = asTrimmedString(h?.rama, 30);
+                const temaH = asTrimmedString(h?.tema, 160);
+                return `- Cap. ${cap} (${ramaH}): ${temaH}`;
+              })
+              .join('\n')
+          : '- Ningún capítulo completado todavía (el investigador está por comenzar el capítulo 1).';
+
+      const bitacoraText =
+        bitacoraRaw.length > 0
+          ? bitacoraRaw
+              .map((b: Record<string, unknown>) => {
+                const ramaB = asTrimmedString(b?.rama, 30);
+                const tipoB = asTrimmedString(b?.tipo, 30);
+                const nombreB = asTrimmedString(b?.nombre, 140);
+                return `- [${ramaB} · ${tipoB}] ${nombreB}`;
+              })
+              .join('\n')
+          : '- Bitácora vacía por ahora.';
+
+      const ai = getAiClient();
+
+      const systemInstruction = [
+        'Sos el tutor académico y mentor científico de Field Protocol // 8 (nivel ingreso y primer año universitario en Química, Física, Biología y Matemáticas).',
+        'El jugador es un investigador científico de campo en una estación de las Sierras de Córdoba. Tenés PROHIBIDO usar la palabra "perito".',
+        'Escribí en español rioplatense natural ("vos", "podés", "conviene que", "seguí"), con tildes y puntuación impecables.',
+        'REGLA DE ESTILO: No uses mayúsculas iniciales en cada palabra (nada de Title Case). Usá mayúscula solo al inicio de oración, en nombres propios o en símbolos científicos.',
+        '',
+        'TU OBJETIVO:',
+        '1. Analizá los capítulos ya resueltos y las fichas de bitácora del jugador para darle una orientación realista de cómo continuar en cada uno de los 4 rubros: Química, Física, Biología y Matemáticas.',
+        '2. En diagnosticoGeneral (2 a 3 oraciones claras): evaluá el equilibrio actual entre disciplinas y sugerí un criterio práctico para organizar sus próximos pasos.',
+        '3. En fraseMotivacional: elegí una cita real y célebre (o un fragmento breve y fiel traducido al español) de un científico o matemático histórico (por ejemplo: Marie Curie, Richard Feynman, Emmy Noether, Galileo Galilei, Rosalind Franklin, Leonhard Euler, Carl Friedrich Gauss, Bernardo Houssay, César Milstein, Louis Pasteur, Ada Lovelace o Carl Sagan). Nunca inventes citas falsas.',
+        '4. En orientaciones: entregá EXACTAMENTE 4 recomendaciones, una para cada disciplina en este orden: "Química", "Física", "Biología", "Matemáticas".',
+        '   Para cada disciplina incluí:',
+        '   - rama: el nombre exacto de la disciplina.',
+        '   - temaSugerido: un título de tema concreto, universitario y bien acotado (listo para usarse directamente para generar un nuevo capítulo). No repitas literalmente temas ya completados en el historial.',
+        '   - consejoRuta: consejo claro y práctico (2 a 3 oraciones) sobre cómo conviene encarar esta disciplina y cómo conectarla con lo ya visto o con las bases necesarias.',
+        '   - porQueAhora: 1 oración directa explicando por qué conviene estudiar ese tema puntual en este momento.',
+      ].join('\n');
+
+      const userPrompt = [
+        `Capítulo actual por jugar: ${capituloActual}`,
+        `Rango actual: ${rangoInvestigador}`,
+        `Prácticas libres completadas: ${entrenamientosCompletados}`,
+        `Resumen de campaña:\n${resumenHistoria || 'Inicio de campaña.'}`,
+        '',
+        `Capítulos completados:\n${historialText}`,
+        '',
+        `Fichas registradas en bitácora:\n${bitacoraText}`,
+        '',
+        'Generá la orientación del tutor respetando el esquema JSON solicitado.',
+      ].join('\n');
+
+      const parsedGuide = await callWithRetry(async () => {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                diagnosticoGeneral: {
+                  type: Type.STRING,
+                  description: 'Análisis breve (2 a 3 oraciones) de cómo viene avanzando el investigador y qué conviene priorizar.',
+                },
+                fraseMotivacional: {
+                  type: Type.OBJECT,
+                  properties: {
+                    texto: { type: Type.STRING, description: 'Cita o fragmento real traducido al español.' },
+                    autor: { type: Type.STRING, description: 'Nombre del científico o matemático.' },
+                    disciplina: { type: Type.STRING, description: 'Área científica o matemática del autor.' },
+                  },
+                  required: ['texto', 'autor', 'disciplina'],
+                },
+                orientaciones: {
+                  type: Type.ARRAY,
+                  description: 'Exactamente 4 orientaciones, una para Química, Física, Biología y Matemáticas.',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      rama: { type: Type.STRING },
+                      temaSugerido: { type: Type.STRING },
+                      consejoRuta: { type: Type.STRING },
+                      porQueAhora: { type: Type.STRING },
+                    },
+                    required: ['rama', 'temaSugerido', 'consejoRuta', 'porQueAhora'],
+                  },
+                },
+              },
+              required: ['diagnosticoGeneral', 'fraseMotivacional', 'orientaciones'],
+            },
+          },
+        });
+
+        const rawText = response.text?.trim();
+        if (!rawText) {
+          throw new Error('INCOMPLETE_AI_OUTPUT');
+        }
+
+        const parsed = JSON.parse(rawText);
+        const diagnosticoGeneral = asTrimmedString(parsed.diagnosticoGeneral, 1200);
+        const rawQuote = (parsed.fraseMotivacional ?? {}) as Record<string, unknown>;
+        const quoteText = asTrimmedString(rawQuote.texto, 600);
+        const quoteAuthor = asTrimmedString(rawQuote.autor, 120);
+        const quoteDiscipline = asTrimmedString(rawQuote.disciplina, 120);
+
+        const rawOrientaciones = Array.isArray(parsed.orientaciones) ? parsed.orientaciones : [];
+        const fallbackDefaults: Record<
+          string,
+          { temaSugerido: string; consejoRuta: string; porQueAhora: string }
+        > = {
+          Química: {
+            temaSugerido: 'Estequiometría y reactivo limitante en reacciones en solución',
+            consejoRuta:
+              'Asegurate de dominar la conversión entre masa, moles y molaridad antes de pasar a equilibrio químico o titulación ácido-base.',
+            porQueAhora:
+              'Es la columna vertebral cuantitativa para cualquier análisis experimental de laboratorio.',
+          },
+          Física: {
+            temaSugerido: 'Leyes de Newton, diagramas de cuerpo libre y rozamiento',
+            consejoRuta:
+              'Antes de memorizar fórmulas, dibujá siempre todas las fuerzas actuantes y definí un sistema de referencia coherente.',
+            porQueAhora:
+              'Consolidar dinámica te prepara directamente para trabajo, energía y conservación.',
+          },
+          Biología: {
+            temaSugerido: 'Transporte a través de membranas celulares y ósmosis',
+            consejoRuta:
+              'Relacioná la estructura de la bicapa lipídica con los gradientes de concentración para entender por qué una célula gana o pierde agua.',
+            porQueAhora:
+              'Conecta la química de soluciones con el funcionamiento fisiológico real de los tejidos.',
+          },
+          Matemáticas: {
+            temaSugerido: 'Funciones exponenciales y logarítmicas en modelos de laboratorio',
+            consejoRuta:
+              'Practicá leer gráficos, despejar exponentes con logaritmos e interpretar tasas de cambio en escalas reales como el pH o el decaimiento.',
+            porQueAhora:
+              'Las escalas logarítmicas y exponenciales aparecen de forma directa en química, física y biología.',
+          },
+        };
+
+        const orderedBranches = ['Química', 'Física', 'Biología', 'Matemáticas'] as const;
+        const orientaciones = orderedBranches.map((branch) => {
+          const match = rawOrientaciones.find(
+            (item: Record<string, unknown>) => asTrimmedString(item?.rama, 30) === branch,
+          ) as Record<string, unknown> | undefined;
+
+          const temaSugerido = asTrimmedString(match?.temaSugerido, 200);
+          const consejoRuta = asTrimmedString(match?.consejoRuta, 900);
+          const porQueAhora = asTrimmedString(match?.porQueAhora, 400);
+          const fb = fallbackDefaults[branch];
+
+          return {
+            rama: branch,
+            temaSugerido: temaSugerido.length >= 3 ? temaSugerido : fb.temaSugerido,
+            consejoRuta: consejoRuta.length >= 15 ? consejoRuta : fb.consejoRuta,
+            porQueAhora: porQueAhora.length >= 10 ? porQueAhora : fb.porQueAhora,
+          };
+        });
+
+        if (diagnosticoGeneral.length < 20) {
+          throw new Error('INCOMPLETE_AI_OUTPUT');
+        }
+
+        return {
+          diagnosticoGeneral,
+          fraseMotivacional: {
+            texto:
+              quoteText.length >= 10
+                ? quoteText
+                : 'Nada en la vida debe ser temido, solamente comprendido. Ahora es momento de comprender más, para temer menos.',
+            autor: quoteAuthor || 'Marie Curie',
+            disciplina: quoteDiscipline || 'Física y Química',
+          },
+          orientaciones,
+        };
+      });
+
+      res.json(parsedGuide);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'INCOMPLETE_AI_OUTPUT') {
+        res.status(502).json({
+          error: 'El tutor devolvió una respuesta incompleta. Intentá actualizar nuevamente.',
         });
         return;
       }

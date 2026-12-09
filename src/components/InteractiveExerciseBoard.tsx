@@ -513,7 +513,7 @@ export function InteractiveExerciseBoard({
               disabled={disabled}
               value={intentoUsuario}
               onChange={(e) => onChangeIntentoUsuario(e.target.value)}
-              placeholder="Fundamentá con las leyes, ecuaciones o mecanismos químicos/físicos/biológicos del capítulo..."
+              placeholder="Fundamentá con las leyes, ecuaciones o mecanismos químicos, físicos, biológicos o matemáticos del capítulo..."
               className="w-full rounded-lg bg-[#060a10] border border-[#1d2b3a] px-4 py-3 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:opacity-75"
             />
           </div>
