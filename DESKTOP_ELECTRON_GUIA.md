@@ -45,21 +45,18 @@ Cada vez que hagas cambios y quieras enviar una actualización a tu app de escri
 
 ## 4. Cómo probar o compilar en tu propia PC
 
-Si querés probar Electron en tu computadora antes de subir un tag:
+Si querés probar Electron en tu computadora antes de subir un tag (si hiciste `git pull`, Electron recompila automáticamente los cambios de `src/` y `server.ts`):
 
 ```bash
 npm install
-npm run desktop:prepare
-npm --prefix electron install --omit=dev
-npm install --no-save electron@33.2.0 electron-builder@25.1.8
-npx electron electron/main.cjs
+npm run desktop:start
 ```
 
 Para generar el instalador en tu PC (queda guardado en la carpeta `release/`):
 
 ```bash
-npm run desktop:prepare
-npx electron-builder --config electron-builder.yml
+npm install
+npm run desktop:dist
 ```
 
 ---

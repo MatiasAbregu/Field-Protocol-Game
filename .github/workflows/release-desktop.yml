@@ -33,11 +33,6 @@ jobs:
       - name: Compilar frontend y servidor embebido
         run: npm run desktop:prepare
 
-      - name: Instalar dependencias de Electron y actualizador automático
-        run: |
-          npm --prefix electron install --omit=dev
-          npm install --no-save electron@33.2.0 electron-builder@25.1.8
-
       - name: Compilar y publicar instaladores en GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

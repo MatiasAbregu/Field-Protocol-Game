@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog, Menu, ipcMain, shell } = require('electron');
+const { execSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
@@ -105,8 +106,71 @@ function waitForHealth(url, timeoutMs = 15000) {
   });
 }
 
+function getLatestMtimeMs(targetPath) {
+  if (!fs.existsSync(targetPath)) return 0;
+  let stat;
+  try {
+    stat = fs.statSync(targetPath);
+  } catch {
+    return 0;
+  }
+  if (!stat.isDirectory()) return stat.mtimeMs;
+
+  let newest = stat.mtimeMs;
+  for (const entry of fs.readdirSync(targetPath)) {
+    if (entry === 'node_modules' || entry === '.git' || entry === 'dist' || entry === 'dist-server' || entry === 'release') {
+      continue;
+    }
+    const childMtime = getLatestMtimeMs(path.join(targetPath, entry));
+    if (childMtime > newest) newest = childMtime;
+  }
+  return newest;
+}
+
+function ensureDesktopBundleFresh(appRoot) {
+  if (app.isPackaged) return;
+
+  const distIndex = path.join(appRoot, 'dist', 'index.html');
+  const serverOut = path.join(appRoot, 'dist-server', 'server.mjs');
+  const hasVite = fs.existsSync(path.join(appRoot, 'node_modules', 'vite'));
+  if (!hasVite) {
+    throw new Error(
+      'Faltan dependencias en node_modules. Ejecutá "npm install" en la carpeta del proyecto antes de abrir Electron.'
+    );
+  }
+
+  const newestSource = Math.max(
+    getLatestMtimeMs(path.join(appRoot, 'src')),
+    getLatestMtimeMs(path.join(appRoot, 'server.ts')),
+    getLatestMtimeMs(path.join(appRoot, 'index.html')),
+    getLatestMtimeMs(path.join(appRoot, 'package.json')),
+    getLatestMtimeMs(path.join(appRoot, 'vite.config.ts'))
+  );
+
+  const bundleMissing = !fs.existsSync(distIndex) || !fs.existsSync(serverOut);
+  const oldestBundle = bundleMissing
+    ? 0
+    : Math.min(fs.statSync(distIndex).mtimeMs, fs.statSync(serverOut).mtimeMs);
+
+  if (bundleMissing || newestSource > oldestBundle) {
+    try {
+      execSync('npm run desktop:prepare', {
+        cwd: appRoot,
+        stdio: 'inherit',
+        shell: true,
+      });
+    } catch {
+      throw new Error(
+        'No se pudieron recompilar los cambios recientes. Ejecutá "npm install && npm run desktop:prepare" en la terminal.'
+      );
+    }
+  }
+}
+
 async function startEmbeddedBackend() {
   const appRoot = path.resolve(__dirname, '..');
+  ensureDesktopBundleFresh(appRoot);
+
   const envPath = ensureUserEnvFile();
   loadEnvFileIntoProcess(envPath);
   loadEnvFileIntoProcess(path.join(appRoot, '.env'));

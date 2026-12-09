@@ -1,5 +1,6 @@
 appId: com.fieldprotocol8.app
 productName: Field Protocol 8
+electronVersion: "33.2.0"
 directories:
   output: release
 files:
@@ -12,6 +13,7 @@ extraMetadata:
   main: electron/main.cjs
 asar: true
 win:
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
