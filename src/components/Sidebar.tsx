@@ -30,9 +30,9 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'mision', label: 'Misión activa', icon: FlaskConical },
-  { id: 'entrenamiento', label: 'Campo de entrenamiento', icon: Target },
-  { id: 'tutor', label: 'Tutor', icon: Compass },
   { id: 'bitacora', label: 'Bitácora científica', icon: Atom },
+  { id: 'tutor', label: 'Tutor', icon: Compass },
+  { id: 'entrenamiento', label: 'Campo de entrenamiento', icon: Target },
   { id: 'historial', label: 'Historial y datos JSON', icon: TestTube2 },
 ];
 

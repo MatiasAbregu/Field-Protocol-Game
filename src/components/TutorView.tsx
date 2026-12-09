@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Sigma,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type {
   GameState,
   GeneratedMission,
@@ -19,7 +20,11 @@ import type {
   TutorPlan,
   TutorQuote,
 } from '../types.ts';
-import { fetchTutorPlan, generateMissionChapter } from '../services/api.ts';
+import {
+  fetchDynamicScientistQuote,
+  fetchTutorPlan,
+  generateMissionChapter,
+} from '../services/api.ts';
 import { DisciplineMotif, PlateCorners } from './SpecimenPlate.tsx';
 
 interface TutorViewProps {
@@ -161,21 +166,53 @@ export function TutorView({
   const [startingBranch, setStartingBranch] = useState<RamaCientifica | null>(null);
   const [confirmOverwriteBranch, setConfirmOverwriteBranch] = useState<RamaCientifica | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [dynamicQuote, setDynamicQuote] = useState<TutorQuote | null>(null);
   const [quoteIndex, setQuoteIndex] = useState(0);
   const autoRequestedRef = useRef(false);
+  const lastAuthorRef = useRef<string>('');
 
   const quotesPool = useMemo<TutorQuote[]>(() => {
-    if (!tutorPlan?.fraseMotivacional?.texto) {
-      return CURATED_SCIENTIST_QUOTES;
+    const base: TutorQuote[] = [];
+    if (dynamicQuote) base.push(dynamicQuote);
+    if (tutorPlan?.fraseMotivacional?.texto) base.push(tutorPlan.fraseMotivacional);
+    for (const q of CURATED_SCIENTIST_QUOTES) {
+      if (!base.some((b) => b.autor.toLowerCase() === q.autor.toLowerCase())) {
+        base.push(q);
+      }
     }
-    const aiQuote = tutorPlan.fraseMotivacional;
-    const deduplicated = CURATED_SCIENTIST_QUOTES.filter(
-      (q) => q.autor.toLowerCase() !== aiQuote.autor.toLowerCase(),
-    );
-    return [aiQuote, ...deduplicated];
-  }, [tutorPlan]);
+    return base;
+  }, [dynamicQuote, tutorPlan]);
 
   const activeQuote = quotesPool[quoteIndex % quotesPool.length] ?? CURATED_SCIENTIST_QUOTES[0];
+
+  useEffect(() => {
+    let active = true;
+    fetchDynamicScientistQuote().then((q) => {
+      if (active && q) {
+        lastAuthorRef.current = q.autor;
+        setDynamicQuote(q);
+        setQuoteIndex(0);
+      }
+    });
+
+    const intervalId = window.setInterval(() => {
+      fetchDynamicScientistQuote(lastAuthorRef.current).then((q) => {
+        if (!active) return;
+        if (q) {
+          lastAuthorRef.current = q.autor;
+          setDynamicQuote(q);
+          setQuoteIndex(0);
+        } else {
+          setQuoteIndex((prev) => prev + 1);
+        }
+      });
+    }, 22000);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, []);
 
   const handleLoadPlan = useCallback(async () => {
     setIsLoadingPlan(true);
@@ -309,24 +346,23 @@ export function TutorView({
           <PlateCorners />
 
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-medium text-teal-400">
-                <Quote className="h-4 w-4 shrink-0" />
-                <span>Pensamiento científico de referencia</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuoteIndex((prev) => (prev + 1) % quotesPool.length)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#060a10] hover:bg-[#131e2b] border border-[#1d2b3a] text-xs font-medium text-slate-300 hover:text-slate-100 transition-colors whitespace-nowrap"
-              >
-                <RefreshCw className="h-3 w-3 text-teal-400" />
-                <span>Otro fragmento</span>
-              </button>
+            <div className="flex items-center gap-2 text-xs font-medium text-teal-400">
+              <Quote className="h-4 w-4 shrink-0" />
+              <span>Pensamiento científico de referencia</span>
             </div>
 
-            <blockquote className="text-base sm:text-lg leading-relaxed text-slate-100 font-medium">
-              “{activeQuote.texto}”
-            </blockquote>
+            <AnimatePresence mode="wait">
+              <motion.blockquote
+                key={`${activeQuote.autor}-${activeQuote.texto.slice(0, 24)}`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="text-base sm:text-lg leading-relaxed text-slate-100 font-medium"
+              >
+                “{activeQuote.texto}”
+              </motion.blockquote>
+            </AnimatePresence>
           </div>
 
           <footer className="pt-4 border-t border-[#172433] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">

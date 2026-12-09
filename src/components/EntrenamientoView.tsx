@@ -7,8 +7,10 @@ import {
   Beaker,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Compass,
   Dna,
   FlaskConical,
@@ -84,6 +86,7 @@ export function EntrenamientoView({
   const [bookPage, setBookPage] = useState<0 | 1>(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [expandedFichaIds, setExpandedFichaIds] = useState<Record<string, boolean>>({});
 
   const filteredFichas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -363,6 +366,7 @@ export function EntrenamientoView({
                   const Icon = BRANCH_ICON[ficha.rama];
                   const symbol = extractSpecimenSymbol(ficha.expresion, ficha.nombre, ficha.tipo);
                   const isBusy = generatingKey === `ficha-${ficha.id}`;
+                  const isExpanded = Boolean(expandedFichaIds[ficha.id]);
 
                   return (
                     <article
@@ -403,15 +407,55 @@ export function EntrenamientoView({
                           {ficha.expresion}
                         </p>
 
-                        <p className="text-xs sm:text-sm text-slate-300 line-clamp-2 leading-relaxed">
+                        <p
+                          className={`text-xs sm:text-sm text-slate-300 leading-relaxed ${
+                            isExpanded ? '' : 'line-clamp-2'
+                          }`}
+                        >
                           {ficha.explicacion}
                         </p>
+
+                        {isExpanded && ficha.usoCotidiano && (
+                          <div className="pt-3 border-t border-[#172433] space-y-1">
+                            <p className={`text-xs font-medium ${BRANCH_TEXT_CLASS[ficha.rama]}`}>
+                              Aplicación cotidiana
+                            </p>
+                            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                              {ficha.usoCotidiano}
+                            </p>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="px-5 py-3 bg-[#070c12] border-t border-[#172433] flex items-center justify-between gap-3">
-                        <span className="font-mono text-xs text-slate-400">
-                          Cap. {String(ficha.capitulo).padStart(2, '0')}
-                        </span>
+                      <div className="px-5 py-3 bg-[#070c12] border-t border-[#172433] flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono text-xs text-slate-400">
+                            Cap. {String(ficha.capitulo).padStart(2, '0')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedFichaIds((prev) => ({
+                                ...prev,
+                                [ficha.id]: !prev[ficha.id],
+                              }))
+                            }
+                            aria-expanded={isExpanded}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-teal-400 hover:text-teal-300 transition-colors whitespace-nowrap"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <span>Ver menos</span>
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                <span>Ver todo</span>
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              </>
+                            )}
+                          </button>
+                        </div>
                         <button
                           type="button"
                           disabled={generatingKey !== null}

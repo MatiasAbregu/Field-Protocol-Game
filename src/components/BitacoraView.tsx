@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Atom, Check, Dna, FlaskConical, Pencil, Plus, Search, Sigma, Trash2, X } from 'lucide-react';
+import { Atom, Check, ChevronDown, ChevronUp, Dna, FlaskConical, Pencil, Plus, Search, Sigma, Trash2, X } from 'lucide-react';
 import type { FichaBitacora, RamaCientifica, TipoBitacora } from '../types.ts';
 import { generateUuid } from '../utils/storage.ts';
 import { DisciplineMotif, PlateCorners, extractSpecimenSymbol } from './SpecimenPlate.tsx';
@@ -96,6 +96,8 @@ export function BitacoraView({
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editRama, setEditRama] = useState<RamaCientifica>('Química');
   const [editTipo, setEditTipo] = useState<TipoBitacora>('Ley/Concepto');
+  const [compactCards, setCompactCards] = useState(true);
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
 
   const filteredEntries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -154,14 +156,37 @@ export function BitacoraView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowManualForm((prev) => !prev)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
-        >
-          {showManualForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          <span>{showManualForm ? 'Cerrar formulario' : 'Añadir apunte manual'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setCompactCards((prev) => !prev);
+              setExpandedCardIds({});
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-[#0d141d] hover:bg-[#141f2c] text-slate-200 border border-[#1d2b3a] font-medium text-xs transition-colors whitespace-nowrap"
+          >
+            {compactCards ? (
+              <>
+                <ChevronDown className="h-3.5 w-3.5 text-teal-400" />
+                <span>Ver todas completas</span>
+              </>
+            ) : (
+              <>
+                <ChevronUp className="h-3.5 w-3.5 text-teal-400" />
+                <span>Vista compacta</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowManualForm((prev) => !prev)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+          >
+            {showManualForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            <span>{showManualForm ? 'Cerrar formulario' : 'Añadir apunte manual'}</span>
+          </button>
+        </div>
       </header>
 
       {showManualForm && (
@@ -358,6 +383,7 @@ export function BitacoraView({
             const BranchIcon = BRANCH_ICON[ficha.rama];
             const style = BRANCH_STYLE[ficha.rama];
             const symbol = extractSpecimenSymbol(ficha.expresion, ficha.nombre, ficha.tipo);
+            const isExpanded = !compactCards || Boolean(expandedCardIds[ficha.id]);
 
             return (
               <article
@@ -528,18 +554,54 @@ export function BitacoraView({
                 </div>
 
                 <div className="px-6 py-5 space-y-4 flex-1 flex flex-col justify-between">
-                  <p className="text-sm leading-relaxed text-slate-200">
-                    {ficha.explicacion}
-                  </p>
+                  <div className="space-y-4">
+                    <p
+                      className={`text-sm leading-relaxed text-slate-200 ${
+                        isExpanded ? '' : 'line-clamp-2'
+                      }`}
+                    >
+                      {ficha.explicacion}
+                    </p>
 
-                  <div className="pt-4 border-t border-[#172433] space-y-1.5">
-                    <p className={`text-xs font-medium ${style.text}`}>
-                      Aplicación cotidiana
-                    </p>
-                    <p className="text-sm leading-relaxed text-slate-300">
-                      {ficha.usoCotidiano}
-                    </p>
+                    {isExpanded && (
+                      <div className="pt-4 border-t border-[#172433] space-y-1.5">
+                        <p className={`text-xs font-medium ${style.text}`}>
+                          Aplicación cotidiana
+                        </p>
+                        <p className="text-sm leading-relaxed text-slate-300">
+                          {ficha.usoCotidiano}
+                        </p>
+                      </div>
+                    )}
                   </div>
+
+                  {compactCards && (
+                    <div className="pt-3 border-t border-[#172433] flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedCardIds((prev) => ({
+                            ...prev,
+                            [ficha.id]: !prev[ficha.id],
+                          }))
+                        }
+                        aria-expanded={isExpanded}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-400 hover:text-teal-300 transition-colors whitespace-nowrap"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <span>Ver menos</span>
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Ver todo</span>
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </article>
             );

@@ -930,6 +930,241 @@ async function startServer() {
     }
   });
 
+  const mediaCache = new Map<string, { fetchedAt: number; items: { src: string; alt: string; caption: string }[] }>();
+  const quoteCache = new Map<string, { fetchedAt: number; quotes: string[] }>();
+
+  const MEDIA_QUERIES: Record<string, { openverse: string[]; nasa?: string }> = {
+    Química: {
+      openverse: ['chemistry laboratory', 'chemistry flasks titration', 'analytical chemistry lab'],
+      nasa: 'wet chemistry laboratory',
+    },
+    Física: {
+      openverse: ['physics laser optics', 'physics laboratory oscilloscope', 'prism light refraction'],
+      nasa: 'physics laboratory optics',
+    },
+    Biología: {
+      openverse: ['microscope biology', 'petri dish laboratory', 'cellular biology microscope'],
+      nasa: 'biology microscope',
+    },
+    Matemáticas: {
+      openverse: ['mathematics blackboard', 'geometry compass drafting', 'calculus equations chalkboard'],
+    },
+  };
+
+  const WIKIQUOTE_AUTHORS = [
+    { page: 'Marie_Curie', autor: 'Marie Curie', disciplina: 'Física y Química' },
+    { page: 'Galileo_Galilei', autor: 'Galileo Galilei', disciplina: 'Física y Astronomía' },
+    { page: 'Isaac_Newton', autor: 'Isaac Newton', disciplina: 'Física y Matemáticas' },
+    { page: 'Louis_Pasteur', autor: 'Louis Pasteur', disciplina: 'Química y Microbiología' },
+    { page: 'Richard_Feynman', autor: 'Richard Feynman', disciplina: 'Física' },
+    { page: 'René_Descartes', autor: 'René Descartes', disciplina: 'Matemáticas y Filosofía natural' },
+    { page: 'Henri_Poincaré', autor: 'Henri Poincaré', disciplina: 'Matemáticas y Física' },
+    { page: 'Niels_Bohr', autor: 'Niels Bohr', disciplina: 'Física cuántica' },
+    { page: 'Charles_Darwin', autor: 'Charles Darwin', disciplina: 'Biología' },
+    { page: 'Albert_Einstein', autor: 'Albert Einstein', disciplina: 'Física teórica' },
+    { page: 'Blaise_Pascal', autor: 'Blaise Pascal', disciplina: 'Matemáticas y Física' },
+    { page: 'Johannes_Kepler', autor: 'Johannes Kepler', disciplina: 'Astronomía y Matemáticas' },
+  ];
+
+  const FALLBACK_SCIENTIST_QUOTES = [
+    {
+      texto: 'Nada en la vida debe ser temido, solamente comprendido. Ahora es momento de comprender más, para temer menos.',
+      autor: 'Marie Curie',
+      disciplina: 'Física y Química',
+    },
+    {
+      texto: 'El gran libro de la naturaleza está escrito con símbolos matemáticos.',
+      autor: 'Galileo Galilei',
+      disciplina: 'Física y Astronomía',
+    },
+    {
+      texto: 'El principio básico es que no debés engañarte a vos mismo, porque sos la persona más fácil de engañar.',
+      autor: 'Richard Feynman',
+      disciplina: 'Física',
+    },
+    {
+      texto: 'El sabio no estudia la naturaleza porque sea útil; la estudia porque le place, y le place porque es bella.',
+      autor: 'Henri Poincaré',
+      disciplina: 'Matemáticas y Física',
+    },
+    {
+      texto: 'El azar solo favorece a la mente que se ha preparado con método y observación.',
+      autor: 'Louis Pasteur',
+      disciplina: 'Química y Microbiología',
+    },
+    {
+      texto: 'La ciencia es una herramienta de progreso; no existen ciencias aplicadas, sino aplicaciones de la ciencia.',
+      autor: 'Bernardo Houssay',
+      disciplina: 'Fisiología y Medicina',
+    },
+  ];
+
+  function cleanWikiquoteText(rawHtml: string): string {
+    return rawHtml
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&laquo;|&raquo;|«|»/g, '')
+      .replace(/&nbsp;|&#160;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+      .replace(/\[\s*\d+\s*\]/g, '')
+      .replace(/\s+([.,;:!?])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  app.get('/api/media/scenes', async (req, res) => {
+    const ramaRaw = asTrimmedString(req.query.rama, 30);
+    const rama = VALID_BRANCHES.has(ramaRaw) ? ramaRaw : 'Química';
+    const now = Date.now();
+    const cached = mediaCache.get(rama);
+    if (cached && now - cached.fetchedAt < 20 * 60 * 1000 && cached.items.length > 0) {
+      const shuffled = [...cached.items].sort(() => Math.random() - 0.5);
+      res.json({ scenes: shuffled.slice(0, 6) });
+      return;
+    }
+
+    const querySet = MEDIA_QUERIES[rama] ?? MEDIA_QUERIES.Química;
+    const collected: { src: string; alt: string; caption: string }[] = [];
+    const seenUrls = new Set<string>();
+    const headers = { 'User-Agent': 'FieldProtocol8/1.0' };
+
+    const openverseQuery =
+      querySet.openverse[Math.floor(Math.random() * querySet.openverse.length)];
+
+    const tasks: Promise<void>[] = [
+      (async () => {
+        try {
+          const url = `https://api.openverse.org/v1/images/?page_size=8&q=${encodeURIComponent(openverseQuery)}`;
+          const r = await fetch(url, { headers, signal: AbortSignal.timeout(3500) });
+          if (!r.ok) return;
+          const j = (await r.json()) as { results?: Array<{ title?: string; thumbnail?: string; url?: string }> };
+          for (const item of j.results ?? []) {
+            const src = typeof item.thumbnail === 'string' && item.thumbnail ? item.thumbnail : item.url;
+            if (!src || !src.startsWith('https://') || seenUrls.has(src)) continue;
+            seenUrls.add(src);
+            const title = asTrimmedString(item.title, 80) || `Laboratorio de ${rama}`;
+            collected.push({
+              src,
+              alt: `Fotografía científica de ${rama}: ${title}`,
+              caption: title,
+            });
+          }
+        } catch {
+          // Fallback gracefully to local scenes on client
+        }
+      })(),
+    ];
+
+    if (querySet.nasa) {
+      tasks.push(
+        (async () => {
+          try {
+            const url = `https://images-api.nasa.gov/search?media_type=image&q=${encodeURIComponent(querySet.nasa!)}`;
+            const r = await fetch(url, { headers, signal: AbortSignal.timeout(3500) });
+            if (!r.ok) return;
+            const j = (await r.json()) as {
+              collection?: {
+                items?: Array<{
+                  data?: Array<{ title?: string }>;
+                  links?: Array<{ href?: string }>;
+                }>;
+              };
+            };
+            for (const item of (j.collection?.items ?? []).slice(0, 5)) {
+              const src = item.links?.[0]?.href;
+              if (!src || !src.startsWith('https://') || seenUrls.has(src)) continue;
+              seenUrls.add(src);
+              const title = asTrimmedString(item.data?.[0]?.title, 80) || `Archivo científico · ${rama}`;
+              collected.push({
+                src,
+                alt: `Archivo científico de ${rama}: ${title}`,
+                caption: title,
+              });
+            }
+          } catch {
+            // Ignore NASA fetch errors cleanly
+          }
+        })(),
+      );
+    }
+
+    await Promise.all(tasks);
+
+    if (collected.length > 0) {
+      mediaCache.set(rama, { fetchedAt: now, items: collected });
+    }
+    const shuffled = [...collected].sort(() => Math.random() - 0.5);
+    res.json({ scenes: shuffled.slice(0, 6) });
+  });
+
+  app.get('/api/tutor/quote', async (req, res) => {
+    const excludeAutor = asTrimmedString(req.query.exclude, 80).toLowerCase();
+    const candidates = WIKIQUOTE_AUTHORS.filter(
+      (a) => a.autor.toLowerCase() !== excludeAutor,
+    );
+    const chosen =
+      candidates[Math.floor(Math.random() * candidates.length)] ?? WIKIQUOTE_AUTHORS[0];
+
+    const now = Date.now();
+    const cached = quoteCache.get(chosen.page);
+    if (cached && now - cached.fetchedAt < 60 * 60 * 1000 && cached.quotes.length > 0) {
+      const texto = cached.quotes[Math.floor(Math.random() * cached.quotes.length)];
+      res.json({
+        texto,
+        autor: chosen.autor,
+        disciplina: chosen.disciplina,
+        source: 'wikiquote',
+      });
+      return;
+    }
+
+    try {
+      const url = `https://es.wikiquote.org/w/api.php?action=parse&page=${encodeURIComponent(chosen.page)}&prop=text&section=1&format=json`;
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'FieldProtocol8/1.0 (https://localhost)' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (r.ok) {
+        const j = (await r.json()) as { parse?: { text?: { '*'?: string } } };
+        const html = j.parse?.text?.['*'] ?? '';
+        const liMatches = [...html.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)];
+        const quotes = liMatches
+          .map((m) => cleanWikiquoteText(m[1].split(/<ul|<dl/i)[0]))
+          .filter(
+            (t) =>
+              t.length >= 35 &&
+              t.length <= 210 &&
+              !/^(Nota|Fuente|Original|Traduc|Véase|Cita|Referencia|Publicado|En )/i.test(t) &&
+              !t.includes('(...)') &&
+              !t.includes('...'),
+          );
+
+        if (quotes.length > 0) {
+          quoteCache.set(chosen.page, { fetchedAt: now, quotes });
+          const texto = quotes[Math.floor(Math.random() * quotes.length)];
+          res.json({
+            texto,
+            autor: chosen.autor,
+            disciplina: chosen.disciplina,
+            source: 'wikiquote',
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
+    const fallbackPool = FALLBACK_SCIENTIST_QUOTES.filter(
+      (q) => q.autor.toLowerCase() !== excludeAutor,
+    );
+    const fallback =
+      fallbackPool[Math.floor(Math.random() * fallbackPool.length)] ?? FALLBACK_SCIENTIST_QUOTES[0];
+    res.json({ ...fallback, source: 'curated' });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });

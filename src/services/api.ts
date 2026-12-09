@@ -221,3 +221,50 @@ export async function fetchTutorPlan(gameState: GameState): Promise<TutorPlan> {
   };
 }
 
+export interface DynamicLabScene {
+  src: string;
+  alt: string;
+  caption: string;
+}
+
+export async function fetchDynamicLabScenes(rama: RamaCientifica): Promise<DynamicLabScene[]> {
+  try {
+    const response = await fetch(`/api/media/scenes?rama=${encodeURIComponent(rama)}`);
+    if (!response.ok) return [];
+    const data = (await response.json()) as { scenes?: DynamicLabScene[] };
+    return Array.isArray(data.scenes)
+      ? data.scenes.filter((s) => typeof s?.src === 'string' && s.src.startsWith('https://'))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchDynamicScientistQuote(
+  excludeAutor?: string,
+): Promise<{ texto: string; autor: string; disciplina: string } | null> {
+  try {
+    const query = excludeAutor ? `?exclude=${encodeURIComponent(excludeAutor)}` : '';
+    const response = await fetch(`/api/tutor/quote${query}`);
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      texto?: string;
+      autor?: string;
+      disciplina?: string;
+    };
+    if (typeof data.texto === 'string' && data.texto.trim() && typeof data.autor === 'string') {
+      return {
+        texto: data.texto.trim(),
+        autor: data.autor.trim(),
+        disciplina:
+          typeof data.disciplina === 'string' && data.disciplina.trim()
+            ? data.disciplina.trim()
+            : 'Ciencia y Matemáticas',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+

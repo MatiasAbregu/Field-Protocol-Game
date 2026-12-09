@@ -7,14 +7,15 @@ import {
   BookOpen,
   BookOpenCheck,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Dna,
   FlaskConical,
   HelpCircle,
   Loader2,
   Microscope,
-  RefreshCw,
   RotateCcw,
   Sigma,
   TestTube2,
@@ -26,7 +27,12 @@ import type {
   HistorialCapitulo,
   RamaCientifica,
 } from '../types.ts';
-import { evaluateMissionAttempt, generateMissionChapter } from '../services/api.ts';
+import {
+  type DynamicLabScene,
+  evaluateMissionAttempt,
+  fetchDynamicLabScenes,
+  generateMissionChapter,
+} from '../services/api.ts';
 import { createDefaultRespuestaInteractiva } from '../utils/storage.ts';
 import { InteractiveExerciseBoard, buildInteractiveSummary } from './InteractiveExerciseBoard.tsx';
 import {
@@ -114,23 +120,53 @@ export function MissionView({
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmResetMission, setConfirmResetMission] = useState(false);
-  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [expandedRewardIds, setExpandedRewardIds] = useState<Record<string, boolean>>({});
+  const [externalScenes, setExternalScenes] = useState<DynamicLabScene[]>([]);
+  const [failedSceneUrls, setFailedSceneUrls] = useState<Record<string, boolean>>({});
+  const [sceneOffset, setSceneOffset] = useState(0);
 
-  const defaultSceneIndex = getSceneIndexForChapter(
-    ultimoCapituloInfo?.rama ?? rama,
+  const summaryRama = ultimoCapituloInfo?.rama ?? rama;
+  const defaultLocalIndex = getSceneIndexForChapter(
+    summaryRama,
     ultimoCapituloInfo?.capitulo ?? capituloActual,
   );
-  const [sceneIndex, setSceneIndex] = useState<number>(defaultSceneIndex);
 
   useEffect(() => {
-    setSceneIndex(
-      getSceneIndexForChapter(
-        ultimoCapituloInfo?.rama ?? rama,
-        ultimoCapituloInfo?.capitulo ?? capituloActual,
-      ),
-    );
-    setImageLoadFailed(false);
-  }, [ultimoCapituloInfo?.capitulo, ultimoCapituloInfo?.rama, capituloActual, rama]);
+    if (activeSession) return;
+    let active = true;
+    setSceneOffset(0);
+    fetchDynamicLabScenes(summaryRama).then((scenes) => {
+      if (active) {
+        setExternalScenes(scenes);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeSession, summaryRama, ultimoCapituloInfo?.capitulo, capituloActual]);
+
+  const orderedLocalScenes = [
+    LAB_SCENES[defaultLocalIndex],
+    ...LAB_SCENES.filter((_, idx) => idx !== defaultLocalIndex),
+  ].filter(Boolean);
+
+  const availableScenes = [
+    ...externalScenes.filter((s) => !failedSceneUrls[s.src]),
+    ...orderedLocalScenes.filter((s) => !failedSceneUrls[s.src]),
+  ];
+
+  useEffect(() => {
+    if (activeSession || availableScenes.length <= 1) return;
+    const intervalId = window.setInterval(() => {
+      setSceneOffset((prev) => prev + 1);
+    }, 14000);
+    return () => window.clearInterval(intervalId);
+  }, [activeSession, availableScenes.length]);
+
+  const currentScene =
+    availableScenes.length > 0
+      ? availableScenes[sceneOffset % availableScenes.length]
+      : null;
 
   const handleGenerateChapter = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -259,37 +295,37 @@ export function MissionView({
           className="lab-plate rounded-lg overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch"
         >
           <PlateCorners />
-          <div className="md:col-span-5 relative min-h-[210px] bg-[#060a10] border-b md:border-b-0 md:border-r border-[#172433] group">
-            {!imageLoadFailed ? (
-              <img
-                src={LAB_SCENES[sceneIndex]?.src}
-                alt={LAB_SCENES[sceneIndex]?.alt}
-                referrerPolicy="no-referrer"
-                onError={() => setImageLoadFailed(true)}
-                className="w-full h-full object-cover"
-              />
+          <div className="md:col-span-5 relative min-h-[210px] bg-[#060a10] border-b md:border-b-0 md:border-r border-[#172433] overflow-hidden">
+            {currentScene ? (
+              <AnimatePresence mode="wait">
+                <motion.img
+                  key={currentScene.src}
+                  src={currentScene.src}
+                  alt={currentScene.alt}
+                  referrerPolicy="no-referrer"
+                  initial={{ opacity: 0.35 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0.35 }}
+                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                  onError={() =>
+                    setFailedSceneUrls((prev) => ({
+                      ...prev,
+                      [currentScene.src]: true,
+                    }))
+                  }
+                  className="w-full h-full object-cover"
+                />
+              </AnimatePresence>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-[#060a10] text-slate-400">
                 <FlaskConical className="h-8 w-8 text-teal-400 mb-2" />
                 <span className="text-xs font-medium">Estación Sierras de Córdoba</span>
               </div>
             )}
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-200 truncate">
-                {LAB_SCENES[sceneIndex]?.caption}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setImageLoadFailed(false);
-                  setSceneIndex((prev) => (prev + 1) % LAB_SCENES.length);
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0b121c]/85 hover:bg-[#132030] border border-[#24364a] text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
-                title="Cambiar escena del laboratorio"
-              >
-                <RefreshCw className="h-3 w-3 text-teal-400" />
-                <span>Otra vista</span>
-              </button>
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3.5 py-2.5">
+              <p className="text-xs text-slate-200 truncate">
+                {currentScene?.caption ?? 'Estación Sierras de Córdoba'}
+              </p>
             </div>
           </div>
 
@@ -794,9 +830,10 @@ export function MissionView({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
                   {lastFeedback.nuevasFichas.map((ficha) => {
                     const symbol = extractSpecimenSymbol(ficha.expresion, ficha.nombre, ficha.tipo);
+                    const isExpanded = Boolean(expandedRewardIds[ficha.id]);
                     return (
                       <div
                         key={ficha.id}
@@ -812,7 +849,7 @@ export function MissionView({
                           </span>
                           <div className="min-w-0">
                             <p className="text-xs text-slate-400">{ficha.tipo}</p>
-                            <p className="text-sm font-semibold text-slate-100 truncate">
+                            <p className="text-sm font-semibold text-slate-100 break-words">
                               {ficha.nombre}
                             </p>
                           </div>
@@ -820,6 +857,44 @@ export function MissionView({
                         <p className="font-mono text-xs text-teal-300 break-words pt-2 border-t border-[#15212f]">
                           {ficha.expresion}
                         </p>
+
+                        {isExpanded && (
+                          <div className="pt-2 border-t border-[#15212f] space-y-2 text-xs leading-relaxed">
+                            <p className="text-slate-200">{ficha.explicacion}</p>
+                            {ficha.usoCotidiano && (
+                              <div className="pt-2 border-t border-[#15212f]/70 space-y-0.5">
+                                <p className={`font-medium ${BRANCH_TEXT_CLASS[ficha.rama]}`}>
+                                  Aplicación cotidiana
+                                </p>
+                                <p className="text-slate-300">{ficha.usoCotidiano}</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRewardIds((prev) => ({
+                              ...prev,
+                              [ficha.id]: !prev[ficha.id],
+                            }))
+                          }
+                          aria-expanded={isExpanded}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-teal-400 hover:text-teal-300 transition-colors pt-1"
+                        >
+                          {isExpanded ? (
+                            <>
+                              <span>Ver menos</span>
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              <span>Ver todo</span>
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </>
+                          )}
+                        </button>
                       </div>
                     );
                   })}
