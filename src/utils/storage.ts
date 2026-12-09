@@ -74,7 +74,7 @@ export function createEmptyBranchMap(): Record<RamaCientifica, number> {
 
 export function getExerciseXpReward(completedActionsInBranch: number): number {
   const safeCount = Math.max(0, Math.floor(completedActionsInBranch));
-  return Math.round(50 * Math.pow(1.25, Math.min(safeCount, 12)));
+  return Math.max(10, Math.round(28 * Math.pow(0.94, safeCount)));
 }
 
 export function getChapterXpReward(completedActionsInBranch: number): number {
@@ -93,12 +93,12 @@ export function getDisciplineLevelProgress(xpRaw: number): DisciplineLevelProgre
   const xpTotal = Math.max(0, Math.floor(xpRaw));
   let nivel = 1;
   let remaining = xpTotal;
-  let needed = 100;
+  let needed = 120;
 
   while (remaining >= needed && nivel < 99) {
     remaining -= needed;
     nivel += 1;
-    needed = Math.round(100 * Math.pow(1.55, nivel - 1));
+    needed = Math.round(120 * Math.pow(1.55, nivel - 1));
   }
 
   const porcentaje = Math.min(100, Math.round((remaining / Math.max(1, needed)) * 100));
