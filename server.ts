@@ -18,7 +18,18 @@ const VALID_EXERCISE_TYPES = new Set([
   'desarrollo_libre',
 ]);
 
-const MODEL_NAME = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const EXTRA_FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? '')
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+const MODEL_CHAIN = Array.from(
+  new Set([PRIMARY_MODEL, FALLBACK_MODEL, ...EXTRA_FALLBACK_MODELS]),
+);
+const MODEL_COOLDOWN_MS = 45_000;
+const modelCooldownUntil = new Map<string, number>();
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -66,7 +77,7 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
   if (rawMessage.includes('NOT_FOUND') || rawMessage.includes('404')) {
     return {
       status: 502,
-      message: `El modelo configurado (${MODEL_NAME}) no está disponible para esta clave o endpoint.`,
+      message: `Ninguno de los modelos configurados (${MODEL_CHAIN.join(', ')}) está disponible para esta clave o endpoint.`,
     };
   }
 
@@ -74,7 +85,7 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
     return {
       status: 503,
       message:
-        'El servicio de Gemini está experimentando alta demanda temporal. Esperá unos segundos y volvé a intentarlo.',
+        'Los modelos de Gemini están experimentando alta demanda simultánea en este momento. Intentá nuevamente en unos segundos.',
     };
   }
 
@@ -98,33 +109,92 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
   };
 }
 
-function isTransientGeminiError(error: unknown): boolean {
+function isModelOverloadOrUnavailable(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);
+  const lower = msg.toLowerCase();
+  const isDailyQuota =
+    lower.includes('day') ||
+    lower.includes('daily') ||
+    lower.includes('billing') ||
+    msg.includes('limit: 0');
   return (
     msg.includes('503') ||
     msg.includes('UNAVAILABLE') ||
     msg.includes('high demand') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('404') ||
+    ((msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) && !isDailyQuota)
+  );
+}
+
+function isTransientNetworkOrOutput(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
     msg.includes('ECONNRESET') ||
     msg.includes('ETIMEDOUT') ||
     msg.includes('INCOMPLETE_AI_OUTPUT')
   );
 }
 
-async function callWithRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
+function getOrderedCandidateModels(): string[] {
+  const now = Date.now();
+  const ready = MODEL_CHAIN.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+  const cooling = MODEL_CHAIN.filter((m) => (modelCooldownUntil.get(m) ?? 0) > now).sort(
+    (a, b) => (modelCooldownUntil.get(a) ?? 0) - (modelCooldownUntil.get(b) ?? 0),
+  );
+  return [...ready, ...cooling];
+}
+
+function getThinkingConfigForModel(
+  model: string,
+  preferredLevel?: ThinkingLevel,
+): { thinkingLevel: ThinkingLevel } | undefined {
+  if (!preferredLevel) return undefined;
+  if (model.startsWith('gemini-4-')) {
+    return { thinkingLevel: preferredLevel };
+  }
+  return undefined;
+}
+
+async function callWithModelFallback<T>(
+  fn: (model: string, thinkingConfig?: { thinkingLevel: ThinkingLevel }) => Promise<T>,
+  preferredThinkingLevel?: ThinkingLevel,
+): Promise<T> {
+  const candidates = getOrderedCandidateModels();
   let lastError: unknown;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const thinkingConfig = getThinkingConfigForModel(model, preferredThinkingLevel);
     try {
-      return await fn();
+      return await fn(model, thinkingConfig);
     } catch (err) {
       lastError = err;
-      if (attempt < maxRetries && isTransientGeminiError(err)) {
-        const delayMs = 1200 * Math.pow(2, attempt);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (isModelOverloadOrUnavailable(err)) {
+        modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+        console.warn(`Model "${model}" unavailable/overloaded, switching immediately to next model...`);
         continue;
+      }
+      if (isTransientNetworkOrOutput(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        try {
+          return await fn(model, thinkingConfig);
+        } catch (retryErr) {
+          lastError = retryErr;
+          if (isModelOverloadOrUnavailable(retryErr)) {
+            modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+            continue;
+          }
+          if (i < candidates.length - 1 && isTransientNetworkOrOutput(retryErr)) {
+            continue;
+          }
+          throw retryErr;
+        }
       }
       throw err;
     }
   }
+
   throw lastError;
 }
 
@@ -261,13 +331,13 @@ async function startServer() {
       };
 
       try {
-        parsedMission = await callWithRetry(async () => {
+        parsedMission = await callWithModelFallback(async (model, thinkingConfig) => {
           const response = await ai.models.generateContent({
-            model: MODEL_NAME,
+            model,
             contents: userPrompt,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              ...(thinkingConfig ? { thinkingConfig } : {}),
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -549,7 +619,7 @@ async function startServer() {
               aspectosDesarrollo,
             },
           };
-        });
+        }, ThinkingLevel.LOW);
       } catch (err) {
         if (err instanceof Error && err.message === 'INCOMPLETE_AI_OUTPUT') {
           res.status(502).json({
@@ -596,13 +666,13 @@ async function startServer() {
         'Generá 2 o 3 preguntas disparadoras breves y 1 consejo sutil de punto de partida.',
       ].join('\n');
 
-      const hint = await callWithRetry(async () => {
+      const hint = await callWithModelFallback(async (model, thinkingConfig) => {
         const response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model,
           contents: userPrompt,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -642,7 +712,7 @@ async function startServer() {
                 ],
           consejoSutil: consejo,
         };
-      });
+      }, ThinkingLevel.LOW);
 
       res.json(hint);
     } catch (error) {
@@ -702,13 +772,13 @@ async function startServer() {
         .filter(Boolean)
         .join('\n');
 
-      const parsedBasic = await callWithRetry(async () => {
+      const parsedBasic = await callWithModelFallback(async (model, thinkingConfig) => {
         const response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model,
           contents: userPrompt,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -946,7 +1016,7 @@ async function startServer() {
             aspectosDesarrollo,
           },
         };
-      });
+      }, ThinkingLevel.LOW);
 
       res.json(parsedBasic);
     } catch (error) {
@@ -1044,13 +1114,13 @@ async function startServer() {
         .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
         .join('\n');
 
-      const parsedEvaluation = await callWithRetry(async () => {
+      const parsedEvaluation = await callWithModelFallback(async (model, thinkingConfig) => {
         const response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model,
           contents: userPrompt,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -1148,7 +1218,7 @@ async function startServer() {
             esCorrecto && !esEntrenamiento ? String(parsed.resumenUltimoCapitulo ?? '').trim() : '',
           nuevasFichas: sanitizedFichas,
         };
-      });
+      }, ThinkingLevel.MEDIUM);
 
       res.json(parsedEvaluation);
     } catch (error) {
@@ -1230,13 +1300,13 @@ async function startServer() {
         'Generá la orientación del tutor respetando el esquema JSON solicitado.',
       ].join('\n');
 
-      const parsedGuide = await callWithRetry(async () => {
+      const parsedGuide = await callWithModelFallback(async (model, thinkingConfig) => {
         const response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model,
           contents: userPrompt,
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -1356,7 +1426,7 @@ async function startServer() {
           },
           orientaciones,
         };
-      });
+      }, ThinkingLevel.LOW);
 
       res.json(parsedGuide);
     } catch (error) {
